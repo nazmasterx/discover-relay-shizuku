@@ -2,16 +2,16 @@
 # Run from the checkout after assembleDebug and assembleDebugAndroidTest.
 set -euo pipefail
 
+# Only configure the disposable hosted runner. Use GitHub's documented KVM
+# group and stay unprivileged for all SDK, emulator and application operations.
 if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
-    # An account may already belong to kvm without the current shell having picked it up.
-    if [[ ${1:-} != --in-kvm ]] && id -nG "$(id -un)" | grep -qw kvm; then
-        exec sg kvm -c "bash nova/smoke.sh --in-kvm"
+    if [[ ${1:-} != --in-kvm && -c /dev/kvm && ${RUNNER_ENVIRONMENT:-} == github-hosted && ${GITHUB_ACTIONS:-} == true ]]; then
+        if ! id -nG "$(id -un)" | grep -qw kvm; then
+            sudo -n usermod -aG kvm "$(id -un)"
+        fi
+        exec sg kvm -c 'bash nova/smoke.sh --in-kvm'
     fi
-    # Run as the same ephemeral CI user in the device group without changing KVM permissions.
-    if [[ ${GITHUB_ACTIONS:-} == true && ${1:-} != --in-kvm && -c /dev/kvm && $(stat -c %G /dev/kvm) == kvm ]]; then
-        exec sudo -n -u "$(id -un)" -g kvm env ANDROID_HOME="$ANDROID_HOME" JAVA_HOME="$JAVA_HOME" PATH="$PATH" bash nova/smoke.sh --in-kvm
-    fi
-    echo "Smoke test requires read/write access to /dev/kvm for the runner account." >&2
+    echo "No emulator acceleration available on this runner." >&2
     exit 1
 fi
 
@@ -19,7 +19,7 @@ sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
 image='system-images;android-35;google_apis;x86_64'
 pkg=com.teslacoilsw.launcherclientproxy
-timeout 420 sdkmanager --install emulator platform-tools "$image"
+timeout 420 sdkmanager --install emulator platform-tools "$image" >/dev/null
 tmp=$(mktemp -d)
 export ANDROID_AVD_HOME="$tmp/avd"
 avd="nova-smoke-$$"
@@ -32,7 +32,7 @@ cleanup() {
     if (( rc != 0 )); then
         tail -n 25 "$tmp/emulator.log" 2>/dev/null
         if $owned; then
-            timeout 8 "${device[@]}" logcat -d -t 60 '*:E' | tail -n 60
+            timeout 8 "${device[@]}" logcat -d -s AndroidRuntime:E ActivityManager:W | tail -n 90
         fi
     fi
     if $owned; then timeout 8 "${device[@]}" emu kill; fi
@@ -67,5 +67,12 @@ timeout 10 "${device[@]}" shell wm dismiss-keyguard
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/debug/*.apk
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/androidTest/debug/*.apk
 timeout 10 "${device[@]}" shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+timeout 10 "${device[@]}" shell am start -W -n "$pkg/dev.novaclient.StatusActivity"
+# Verify that the first-launch UI is present before starting instrumentation.
+timeout 20 "${device[@]}" shell uiautomator dump /sdcard/nova-ui.xml
+timeout 10 "${device[@]}" exec-out cat /sdcard/nova-ui.xml > "$tmp/ui.xml"
+grep -q 'Swipe right' "$tmp/ui.xml"
+grep -q 'Google app' "$tmp/ui.xml"
+timeout 10 "${device[@]}" shell am force-stop "$pkg"
 timeout 120 "${device[@]}" shell am instrument -w "$pkg.test/dev.novaclient.Smoke" | tee "$tmp/result"
 grep -Fq 'NOVA_SMOKE_PASS' "$tmp/result" || { echo "Smoke success marker missing." >&2; exit 1; }
