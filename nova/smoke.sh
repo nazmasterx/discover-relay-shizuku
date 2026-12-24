@@ -72,7 +72,6 @@ timeout 10 "${device[@]}" shell getprop ro.build.version.sdk | tr -d '\r' | grep
 timeout 10 "${device[@]}" shell wm dismiss-keyguard
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/debug/*.apk
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/androidTest/debug/*.apk
-timeout 10 "${device[@]}" shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
 timeout 10 "${device[@]}" shell am start -W -n "$pkg/dev.novaclient.StatusActivity"
 # Verify that the first-launch UI is present before starting instrumentation.
 timeout 20 "${device[@]}" shell uiautomator dump /sdcard/nova-ui.xml
@@ -80,5 +79,10 @@ timeout 10 "${device[@]}" exec-out cat /sdcard/nova-ui.xml > "$tmp/ui.xml"
 grep -q 'Swipe right' "$tmp/ui.xml"
 grep -q 'Google app' "$tmp/ui.xml"
 timeout 10 "${device[@]}" shell am force-stop "$pkg"
+# Finish checking the unprivileged setup screen before granting the temporary
+# test permission. The regular APK still requires the user's system approval.
+timeout 10 "${device[@]}" shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+timeout 10 "${device[@]}" shell appops get "$pkg" SYSTEM_ALERT_WINDOW | tee "$tmp/overlay.txt"
+grep -q 'allow' "$tmp/overlay.txt"
 timeout 120 "${device[@]}" shell am instrument -w "$pkg.test/dev.novaclient.Smoke" | tee "$tmp/result"
 grep -Fq 'NOVA_SMOKE_PASS' "$tmp/result" || { echo "Smoke success marker missing." >&2; exit 1; }
