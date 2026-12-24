@@ -17,7 +17,12 @@ fi
 
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}
 export PATH="$sdk/cmdline-tools/latest/bin:$sdk/platform-tools:$sdk/emulator:$PATH"
-image='system-images;android-35;google_apis;x86_64'
+case "${NOVA_TEST_API:-35}" in
+    35) image='system-images;android-35;google_apis;x86_64' ;;
+    37) image='system-images;android-37.0;google_apis_playstore;x86_64' ;;
+    *) exit 2 ;;
+esac
+echo "Testing on $image" 
 pkg=com.teslacoilsw.launcherclientproxy
 timeout 420 sdkmanager --install emulator platform-tools "$image" >/dev/null
 tmp=$(mktemp -d)
@@ -63,6 +68,7 @@ done
 # Never install an APK or grant an app-op to an unrelated device.
 timeout 10 "${device[@]}" emu avd name | tr -d '\r' | grep -Fx "$avd"
 owned=true
+timeout 10 "${device[@]}" shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx "${NOVA_TEST_API:-35}"
 timeout 10 "${device[@]}" shell wm dismiss-keyguard
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/debug/*.apk
 timeout 60 "${device[@]}" install -t nova/build/outputs/apk/androidTest/debug/*.apk
