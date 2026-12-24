@@ -3,8 +3,6 @@ package dev.novaclient;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
-import android.content.ServiceConnection;
-import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,31 +14,56 @@ import android.view.WindowManager.LayoutParams;
 
 import com.google.android.libraries.launcherclient.ILauncherOverlay;
 import com.google.android.libraries.launcherclient.ILauncherOverlayCallback;
-import amirz.aidlbridge.IBridge;
+import dev.discoverrelay.RelayManager;
+import rikka.shizuku.Shizuku;
 import amirz.aidlbridge.IBridgeCallback;
 
 /**
  * Nova expects its overlay immediately. AIDL Bridge returns it asynchronously.
  * Only typed window and scrolling calls cross that boundary. All session state
- * lives on the main looper. Service binding alone never activates the provider.
+ * lives on the main looper. Only the authorised native mode can request a relay session.
  */
 public class NovaService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final OverlaySession<ILauncherOverlay> session =
         new OverlaySession<>(error -> retry("Overlay stopped responding"));
     private Endpoint endpoint;
-    private Bridge bridge;
+    private IBridgeCallback current;
+    private boolean alive;
+    private final Shizuku.OnBinderReceivedListener ready = () -> main.post(this::checkAccess);
+    private final Shizuku.OnBinderDeadListener lost = () -> main.post(this::checkAccess);
+    private final Shizuku.OnRequestPermissionResultListener permission =
+        (code, result) -> main.post(this::checkAccess);
     private int bindings, attempts;
     private boolean requested;
-    private int generation;
     private final Runnable retryTask = this::connect;
     private final Runnable waiting = () -> {
         if (requested && !session.isConnected())
-            Provider.report("Still waiting for overlay · check Discover Relay status");
+            Provider.report("Still waiting for overlay · check Shizuku and the Google app");
     };
     private final Runnable stable = () -> {
         if (session.isConnected()) attempts = 0;
     };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        alive = true;
+        Shizuku.addBinderReceivedListenerSticky(ready);
+        Shizuku.addBinderDeadListener(lost);
+        Shizuku.addRequestPermissionResultListener(permission);
+    }
+
+    private void checkAccess() {
+        if (!alive || !requested) return;
+        if (!Provider.granted()) {
+            disconnect();
+            Provider.report("Native panel paused · Shizuku access unavailable");
+        } else if (current == null) {
+            attempts = 0;
+            main.removeCallbacks(retryTask);
+            connect();
+        }
+    }
 
     @Override public IBinder onBind(Intent intent) {
         int uid = Provider.uid(this, Provider.NOVA);
@@ -56,7 +79,12 @@ public class NovaService extends Service {
     }
 
     @Override public void onDestroy() {
+        alive = false;
+        Shizuku.removeBinderReceivedListener(ready);
+        Shizuku.removeBinderDeadListener(lost);
+        Shizuku.removeRequestPermissionResultListener(permission);
         stopClient();
+        main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
@@ -73,15 +101,13 @@ public class NovaService extends Service {
     }
 
     private void disconnect() {
-        generation++;
         main.removeCallbacks(retryTask);
         main.removeCallbacks(waiting);
         main.removeCallbacks(stable);
         session.disconnected();
-        Bridge old = bridge;
-        bridge = null;
-        if (old != null) {
-            try { unbindService(old); } catch (IllegalArgumentException ignored) { }
+        if (current != null) {
+            current = null;
+            RelayManager.get(this).releaseClients();
         }
     }
 
@@ -92,98 +118,45 @@ public class NovaService extends Service {
             Provider.report(reason + " · retry " + attempts);
             main.postDelayed(retryTask, 500L << attempts);
         } else {
-            Provider.report(reason + ". Check Relay and restart Nova.");
+            Provider.report(reason + ". Check Shizuku and restart Nova.");
         }
     }
 
     private void connect() {
-        if (!requested || bridge != null) return;
-        int ticket = ++generation;
-        Provider.report("Nova connected · checking Relay");
-        Provider.IO.execute(() -> {
-            int uid = Provider.verify(getApplicationContext());
-            main.post(() -> {
-                if (ticket != generation || !requested) return;
-                if (uid < 0 || uid != Provider.uid(this, Provider.RELAY)) {
-                    Provider.report("Check the installed Discover Relay APK, then restart Nova.");
-                    return;
-                }
-                bridge = new Bridge(uid);
-                Uri client = new Uri.Builder().scheme("app")
-                    .encodedAuthority(getPackageName() + ":" + android.os.Process.myUid())
-                    .appendQueryParameter("v", "7").appendQueryParameter("cv", "9").build();
-                Intent request = new Intent("com.android.launcher3.WINDOW_OVERLAY")
-                    .setComponent(Provider.BRIDGE).setData(client);
-                try {
-                    if (!bindService(request, bridge, BIND_AUTO_CREATE)) {
-                        retry("Relay unavailable");
-                    } else {
-                        Provider.report("Waiting for Relay");
-                    }
-                } catch (SecurityException e) {
-                    disconnect();
-                    Provider.report("Android refused the bind");
-                }
-            });
-        });
-    }
-
-    private final class Bridge implements ServiceConnection {
-        private final int providerUid;
-        private IBridgeCallback current;
-        Bridge(int uid) { providerUid = uid; }
-
-        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (bridge != this || !Provider.BRIDGE.equals(name)) return;
-            if (providerUid != Provider.uid(NovaService.this, Provider.RELAY)) {
-                retry("Provider changed");
-                return;
+        if (!alive || !requested || current != null) return;
+        if (!Provider.granted()) {
+            Provider.report("Native panel needs Shizuku authorisation");
+            return;
+        }
+        // One owner per process. Discard callbacks queued before unbind/retry.
+        current = new IBridgeCallback.Stub() {
+            @Override public void onServiceConnected(ComponentName source, IBinder handle) {
+                main.post(() -> {
+                    if (current != this || !alive) return;
+                    if (!Provider.granted()) { checkAccess(); return; }
+                    if (handle == null) { retry("Empty overlay"); return; }
+                    main.removeCallbacks(waiting);
+                    main.removeCallbacks(stable);
+                    Provider.report("Overlay connected");
+                    session.connected(ILauncherOverlay.Stub.asInterface(handle));
+                    if (session.isConnected()) main.postDelayed(stable, 15000);
+                });
             }
-            current = new IBridgeCallback.Stub() {
-                @Override public void onServiceConnected(ComponentName source, IBinder handle) {
-                    if (Binder.getCallingUid() != providerUid || handle == null) return;
-                    main.post(() -> {
-                        if (bridge != Bridge.this || current != this) return;
-                        main.removeCallbacks(waiting);
-                        main.removeCallbacks(stable);
-                        Provider.report("Overlay connected");
-                        session.connected(ILauncherOverlay.Stub.asInterface(handle));
-                        if (session.isConnected()) main.postDelayed(stable, 15000);
-                    });
-                }
-                @Override public void onServiceDisconnected(ComponentName source) {
-                    if (Binder.getCallingUid() != providerUid) return;
-                    main.post(() -> {
-                        if (bridge != Bridge.this || current != this) return;
-                        session.disconnected();
-                        Provider.report("Waiting for Relay to reconnect");
-                    });
-                }
-            };
-            try {
-                IBridge.Stub.asInterface(binder).bindService(current, BIND_AUTO_CREATE);
-                Provider.report("Relay bound · waiting for overlay");
-                main.removeCallbacks(waiting);
-                main.postDelayed(waiting, 12000);
-            } catch (RemoteException | SecurityException e) {
-                retry("Relay request failed");
+
+            @Override public void onServiceDisconnected(ComponentName source) {
+                main.post(() -> {
+                    if (current != this || !alive) return;
+                    main.removeCallbacks(stable);
+                    main.removeCallbacks(waiting);
+                    session.disconnected();
+                    Provider.report("Waiting for the built-in relay to reconnect");
+                    main.postDelayed(waiting, 12000);
+                });
             }
-        }
-
-        @Override public void onServiceDisconnected(ComponentName name) {
-            if (bridge != this) return;
-            current = null;
-            session.disconnected();
-            Provider.report("Waiting for Android to restart Relay");
-        }
-
-        @Override public void onBindingDied(ComponentName name) {
-            if (bridge == this) retry("Relay binding died");
-        }
-
-        @Override public void onNullBinding(ComponentName name) {
-            if (bridge == this) retry("Empty Relay binding");
-        }
+        };
+        Provider.report("Waiting for the built-in relay");
+        main.postDelayed(waiting, 12000);
+        RelayManager.get(this).request(current, BIND_AUTO_CREATE, null);
     }
 
     private final class Endpoint extends ILauncherOverlay.Stub {
