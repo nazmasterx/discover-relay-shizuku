@@ -1,0 +1,44 @@
+name: Nova client APK
+on:
+  push:
+    branches: [nova-compat]
+    paths:
+      - 'nova/**'
+      - '.github/workflows/nova.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise the asynchronous window lifecycle
+        run: |
+          mkdir -p "$RUNNER_TEMP/session"
+          javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/SessionTest.java
+          java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.SessionTest
+      - name: Compile client and check manifest
+        run: |
+          bash relay/gradlew --no-daemon -p nova assembleDebug
+          mkdir out
+          cp nova/build/outputs/apk/debug/*.apk out/NovaRelayClient-test.apk
+          cd out
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify --verbose NovaRelayClient-test.apk
+          "$tools/aapt" dump badging NovaRelayClient-test.apk > badging.txt
+          grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
+          if grep -q '^uses-permission' badging.txt; then cat badging.txt; exit 1; fi
+          sha256sum NovaRelayClient-test.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NovaRelayClient-test
+          path: out/
+          if-no-files-found: error
+          retention-days: 14
