@@ -1,16 +1,17 @@
-name: Nova client APK
+name: Nova Panel standalone
 on:
   push:
-    branches: [nova-compat]
+    branches: [nova-standalone]
     paths:
       - 'nova/**'
+      - 'relay/gradle/**'
       - '.github/workflows/nova.yml'
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -22,23 +23,33 @@ jobs:
       - name: Exercise the asynchronous window lifecycle
         run: |
           mkdir -p "$RUNNER_TEMP/session"
-          javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/SessionTest.java
+          javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/{SessionTest,MotionTest}.java nova/src/main/java/dev/novaclient/Motion.java
           java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.SessionTest
+          java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.MotionTest
       - name: Compile client and check manifest
         run: |
-          bash relay/gradlew --no-daemon -p nova assembleDebug
+          bash relay/gradlew --no-daemon -p nova assembleDebug assembleDebugAndroidTest
           mkdir out
-          cp nova/build/outputs/apk/debug/*.apk out/NovaRelayClient-test.apk
+          cp nova/build/outputs/apk/debug/*.apk out/NovaPanel-0.3.0-test.apk
           cd out
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose NovaRelayClient-test.apk
-          "$tools/aapt" dump badging NovaRelayClient-test.apk > badging.txt
+          "$tools/apksigner" verify --verbose NovaPanel-0.3.0-test.apk
+          "$tools/aapt" dump badging NovaPanel-0.3.0-test.apk > badging.txt
           grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
-          if grep -q '^uses-permission' badging.txt; then cat badging.txt; exit 1; fi
-          sha256sum NovaRelayClient-test.apk | tee SHA256SUMS
+          cat badging.txt
+          grep '^uses-permission:' badging.txt | sort > requested.txt
+          printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.SYSTEM_ALERT_WINDOW'" | diff -u - requested.txt
+          "$tools/aapt" dump xmltree NovaPanel-0.3.0-test.apk AndroidManifest.xml > manifest.txt
+          grep -F 'com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService' manifest.txt
+          if grep -Ei 'shizuku|dev.discoverrelay|ACCESSIBILITY_SERVICE' manifest.txt; then exit 1; fi
+          unzip -Z1 NovaPanel-0.3.0-test.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay).txt$' > notices.txt
+          test "$(wc -l < notices.txt)" -eq 2
+          sha256sum NovaPanel-0.3.0-test.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: NovaRelayClient-test
+          name: NovaPanel-0.3.0-test
           path: out/
           if-no-files-found: error
           retention-days: 14
+      - name: Test overlay lifecycle on an isolated API 35 emulator
+        run: bash nova/smoke.sh
