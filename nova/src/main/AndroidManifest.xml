@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <package android:name="com.teslacoilsw.launcher" />
-        <package android:name="dev.discoverrelay" />
+        <package android:name="com.google.android.googlequicksearchbox" />
     </queries>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
-        android:label="Nova Relay Client (test)" android:theme="@android:style/Theme.Material.NoActionBar">
+        android:icon="@drawable/nova_mark" android:label="Nova Panel"
+        android:hardwareAccelerated="true" android:enableOnBackInvokedCallback="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="dev.novaclient.StatusActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
