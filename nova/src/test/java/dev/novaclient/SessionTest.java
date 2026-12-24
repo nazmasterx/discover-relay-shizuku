@@ -18,7 +18,9 @@ public final class SessionTest {
         new SessionTest().failedAttachStopsReplay();
         new SessionTest().failedGestureIsNotRetried();
         new SessionTest().failedRemovalCannotResurrectWindow();
-        System.out.println("OverlaySession tests passed");
+        new SessionTest().cycleWindows();
+        new SessionTest().rapidReconnect();
+        System.out.println("8 OverlaySession tests passed");
     }
 
     private void replayLatestStateOnly() {
@@ -102,6 +104,39 @@ public final class SessionTest {
         expectFailure(failure);
         session.connected(second);
         expect(second);
+    }
+
+    private void cycleWindows() {
+        for (int i = 0; i < 20; ++i) {
+            session.attach(log("window-" + i));
+            session.activity(log("resumed"));
+            session.connected(first);
+            session.connected(first);
+            session.gesture(log("swipe"));
+            session.detach(log("detach"));
+            session.clear();
+            session.gesture(log("stale"));
+            expect(first, "window-" + i, "resumed", "swipe", "detach");
+            first.clear();
+        }
+        check(errors.isEmpty());
+    }
+
+    private void rapidReconnect() {
+        session.attach(log("portrait"));
+        session.connected(first);
+        session.disconnected();
+        session.gesture(log("swipe"));
+        session.detach(log("detach"));
+        session.attach(log("landscape"));
+        session.activity(log("resumed"));
+        session.connected(second);
+        session.disconnected();
+        session.clear();
+        session.connected(first);
+        expect(first, "portrait");
+        expect(second, "landscape", "resumed");
+        check(errors.isEmpty());
     }
 
     private void expectFailure(Exception failure) {
