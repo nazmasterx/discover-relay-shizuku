@@ -13,6 +13,7 @@ import java.util.function.BooleanSupplier;
 
 /** Disposable emulator only. Tests real Android windows, not the closed-source launcher. */
 public final class Smoke extends Instrumentation implements Panel.Listener {
+    private String handoff = "not attempted";
     private Activity host;
     private Panel panel;
     private volatile float last;
@@ -93,12 +94,42 @@ public final class Smoke extends Instrumentation implements Panel.Listener {
         });
         require(!unavailable && samples >= 24, "callbacks");
     }
+    private void checkAppHandoff() {
+        if (host.getPackageManager().getLaunchIntentForPackage(Provider.GOOGLE) == null) {
+            handoff = "Google app absent on system image";
+            return;
+        }
+        // Put our settings activity in the background. Only the temporary window
+        // is visible, as it would be when using Nova. No real account is used.
+        android.app.UiAutomation automation = getUiAutomation();
+        require(automation.performGlobalAction(
+            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME), "return home");
+        until(() -> !host.hasWindowFocus(), "settings still visible");
+        SystemClock.sleep(800);
+        ui(() -> {
+            panel = new Panel(getTargetContext(), this);
+            require(panel.mount(), "mount for app handoff");
+            panel.start();
+            panel.move(0.8f, SystemClock.uptimeMillis());
+        });
+        until(() -> last >= .75f, "handoff gesture");
+        SystemClock.sleep(160);
+        ui(panel::end);
+        until(() -> {
+            android.view.accessibility.AccessibilityNodeInfo window = automation.getRootInActiveWindow();
+            return window != null && Provider.GOOGLE.contentEquals(String.valueOf(window.getPackageName()));
+        }, "Google did not come to foreground");
+        ui(() -> require(!panel.isVisible(), "handoff overlay not hidden"));
+        handoff = "Google app foreground verified";
+    }
+
     @Override public void onStart() {
         Bundle result = new Bundle();
         int outcome = Activity.RESULT_OK;
         try {
             exercise();
-            result.putString("stream", "NOVA_SMOKE_PASS · callbacks=" + samples);
+            checkAppHandoff();
+            result.putString("stream", "NOVA_SMOKE_PASS · callbacks=" + samples + " · " + handoff);
         } catch (Throwable e) {
             outcome = Activity.RESULT_CANCELED;
             result.putString("stream", "NOVA_SMOKE_FAIL " + Log.getStackTraceString(e));
