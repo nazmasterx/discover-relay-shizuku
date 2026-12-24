@@ -1,0 +1,396 @@
+package dev.novaclient;
+
+import android.animation.ValueAnimator;
+import android.app.KeyguardManager;
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Insets;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import android.window.OnBackInvokedDispatcher;
+import android.window.OnBackInvokedCallback;
+
+import static android.view.WindowManager.LayoutParams.*;
+
+/** A user-approved overlay. All methods run on the UI thread. No application token is reused. */
+final class Panel implements Choreographer.FrameCallback {
+    interface Listener {
+        void progress(float p);
+        void unavailable();
+    }
+    private final Context context;
+    private final Listener listener;
+    private final WindowManager wm;
+    private final WindowManager.LayoutParams params;
+    private final Root root;
+    private final LinearLayout sheet;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Choreographer clock = Choreographer.getInstance();
+    private final Motion motion = new Motion();
+    private final int baseFlags = FLAG_LAYOUT_IN_SCREEN | FLAG_HARDWARE_ACCELERATED;
+    private final int inactive = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE;
+    private final Runnable idle = this::discardWeb;
+    private final Runnable abort = this::hide;
+    private final int ink, surface, accent, dim;
+    private WebPanel web;
+    private boolean mounted, scheduled, moving, dragging, interactive, eligible = true;
+    private int mode = -1;
+    private float shown, pending, from, goal;
+    private long since, length, previous;
+    private int budget;
+    private final Runnable warm = () -> {
+        if (mounted && eligible && web != null && allowed()) {
+            web.activate();
+            handler.postDelayed(idle, 180000);
+        }
+    };
+
+    Panel(Context base, Listener listener) {
+        this.listener = listener;
+        Display display = base.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        Context win = base.createDisplayContext(display).createWindowContext(TYPE_APPLICATION_OVERLAY, null);
+        boolean dark = (win.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+            == Configuration.UI_MODE_NIGHT_YES;
+        context = new ContextThemeWrapper(win, dark ? android.R.style.Theme_Material_NoActionBar
+            : android.R.style.Theme_Material_Light_NoActionBar);
+        wm = context.getSystemService(WindowManager.class);
+        surface = dark ? 0xff101b2b : 0xfff5f8fb;
+        ink = dark ? 0xfff1f6fc : 0xff11253c;
+        accent = dark ? 0xff93edd1 : 0xff006555;
+        dim = dark ? 0xffb0c2d8 : 0xff405a70;
+        params = new WindowManager.LayoutParams(MATCH_PARENT, MATCH_PARENT, TYPE_APPLICATION_OVERLAY,
+            baseFlags | inactive, PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.setTitle("Nova Panel");
+        params.setFitInsetsTypes(0);
+        params.windowAnimations = 0;
+        root = new Root(context);
+        root.setVisibility(View.GONE);
+        sheet = new LinearLayout(context);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setBackgroundColor(surface);
+        sheet.setOnApplyWindowInsetsListener((v, w) -> {
+            Insets in = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            v.setPadding(in.left, in.top, in.right, in.bottom);
+            return w;
+        });
+        root.addView(sheet, MATCH_PARENT, MATCH_PARENT);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> sheet.setTranslationX((shown - 1f) * (r-l)));
+        budget = Math.round(1_000_000_000f / Math.max(30f, display.getRefreshRate()));
+    }
+
+    boolean mount() {
+        if (!Settings.canDrawOverlays(context)) return false;
+        if (mounted) return true;
+        try {
+            wm.addView(root, params);
+            mounted = true;
+            configure();
+            return true;
+        } catch (RuntimeException e) {
+            destroy();
+            return false;
+        }
+    }
+
+    private boolean allowed() {
+        return eligible && Settings.canDrawOverlays(context) &&
+            context.getSystemService(PowerManager.class).isInteractive() &&
+            !context.getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    private int dp(float v) { return Math.round(v * context.getResources().getDisplayMetrics().density); }
+    private TextView label(String text, int size, int color) {
+        TextView v = new TextView(context);
+        v.setText(text);
+        v.setTextColor(color);
+        v.setTextSize(size);
+        v.setGravity(Gravity.CENTER_VERTICAL);
+        v.setPadding(dp(12), dp(6), dp(12), dp(6));
+        return v;
+    }
+    private Button action(String title, Runnable run) {
+        Button b = new Button(context, null, android.R.attr.borderlessButtonStyle);
+        b.setText(title);
+        b.setAllCaps(false);
+        b.setTextSize(14);
+        b.setMinWidth(dp(48));
+        b.setMinimumWidth(dp(48));
+        b.setTextColor(accent);
+        b.setOnClickListener(v -> run.run());
+        return b;
+    }
+
+    private void configure() {
+        int next = Provider.mode(context);
+        if (next == mode && (next == Provider.APP || web != null)) return;
+        handler.removeCallbacks(warm);
+        handler.removeCallbacks(idle);
+        discardWeb();
+        mode = next;
+        sheet.removeAllViews();
+        LinearLayout bar = new LinearLayout(context);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(4), dp(4), dp(4), dp(4));
+        Button dismiss = action("×", this::close);
+        dismiss.setTextSize(24);
+        dismiss.setContentDescription("Close panel");
+        bar.addView(dismiss);
+        TextView title = label(mode == Provider.WEB ? "google.com" :
+            mode == Provider.NEWS ? "UK news" : "Nova Panel", 16, ink);
+        title.setSingleLine(true);
+        bar.addView(title, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        sheet.addView(bar, MATCH_PARENT, WRAP_CONTENT);
+        if (mode == Provider.APP) {
+            LinearLayout page = new LinearLayout(context);
+            page.setGravity(Gravity.CENTER_VERTICAL);
+            page.setOrientation(LinearLayout.VERTICAL);
+            page.setPadding(dp(24), 0, dp(24), dp(30));
+            ImageView icon = new ImageView(context);
+            icon.setImageResource(R.drawable.nova_mark);
+            icon.setPadding(dp(8), 0, 0, 0);
+            page.addView(icon, dp(80), dp(72));
+            page.addView(label("Discover", 36, ink));
+            page.addView(label("Keep swiping to open the Google app", 17, dim));
+            page.addView(action("Open Google  →", this::openGoogle));
+            sheet.addView(page, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        } else {
+            bar.addView(action("Refresh", () -> { if (web != null) web.reload(); }));
+            bar.addView(action("Google app", this::openGoogle));
+            web = new WebPanel(context, mode == Provider.NEWS, uri -> {
+                if (interactive && allowed() && Provider.article(context, uri)) hide();
+            });
+            sheet.addView(web, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+            if (eligible) handler.postDelayed(warm, 400);
+        }
+    }
+
+    private void openGoogle() {
+        if (allowed() && Provider.google(context)) hide();
+    }
+
+    private void discardWeb() {
+        if (web == null || dragging || moving || interactive) return;
+        sheet.removeView(web);
+        web.dispose();
+        web = null;
+    }
+
+    private boolean reveal() {
+        if (!mounted || !allowed()) return false;
+        configure();
+        handler.removeCallbacks(idle);
+        handler.removeCallbacks(warm);
+        handler.removeCallbacks(abort);
+        root.setVisibility(View.VISIBLE);
+        if (Build.VERSION.SDK_INT >= 35)
+            sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
+        if (web != null) web.activate();
+        previous = 0;
+        return true;
+    }
+    void resumed(boolean active) {
+        eligible = active;
+        if (!active) hide();
+        else if (mounted && !dragging && !interactive && !moving) configure();
+    }
+
+    void start() {
+        if (!reveal()) return;
+        dragging = true;
+        moving = false;
+        motion.begin(false, SystemClock.uptimeMillis());
+        pending = shown;
+        handler.postDelayed(abort, 8000);
+    }
+
+    void move(float value, long millis) {
+        if (!dragging) return;
+        pending = motion.move(value, millis);
+        post();
+    }
+    void end() {
+        if (!dragging) return;
+        boolean commit = motion.finish(SystemClock.uptimeMillis(), false);
+        settle(commit, true, commit);
+    }
+    void open(boolean animate) {
+        if (reveal()) settle(true, animate, true);
+    }
+    void close() { close(true); }
+    void close(boolean animate) {
+        if (!mounted || root.getVisibility() != View.VISIBLE) return;
+        settle(false, animate, false);
+    }
+
+    private void settle(boolean open, boolean animate, boolean launch) {
+        handler.removeCallbacks(abort);
+        if (dragging) apply(pending);
+        dragging = false;
+        moving = false;
+        if (open && launch && mode == Provider.APP) {
+            if (allowed() && Provider.google(context)) { hide(); return; }
+        }
+        from = shown;
+        goal = open ? 1f : 0f;
+        length = animate && ValueAnimator.areAnimatorsEnabled() ? Motion.duration(goal-from)*1000000L : 0L;
+        if (length == 0) { finish(); return; }
+        since = 0;
+        moving = true;
+        post();
+    }
+    private void post() {
+        if (!scheduled) {
+            scheduled = true;
+            clock.postFrameCallback(this);
+        }
+    }
+
+    @Override public void doFrame(long nanos) {
+        scheduled = false;
+        if (!mounted || !eligible || (!moving && !dragging)) return;
+        if (previous != 0) {
+            Provider.frames++;
+            if (nanos - previous > budget * 1.5f) Provider.late++;
+        }
+        previous = nanos;
+        if (dragging) { apply(pending); return; }
+        if (since == 0) since = nanos;
+        float elapsed = (float)(nanos - since) / length;
+        if (elapsed >= 1f) { finish(); return; }
+        float r = 1f - elapsed;
+        apply(goal + (from - goal) * r * r * r);
+        post();
+    }
+
+    private void apply(float p) {
+        if (shown == p) return;
+        shown = p;
+        sheet.setTranslationX((p - 1f) * Math.max(1,root.getWidth()));
+        listener.progress(p);
+    }
+
+    private void finish() {
+        moving = false;
+        if (goal == 0f) { hide(); return; }
+        apply(1f);
+        if (Build.VERSION.SDK_INT >= 35) sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
+        touch(true);
+    }
+
+    private void touch(boolean enable) {
+        if (enable == interactive || !mounted) return;
+        interactive = enable;
+        params.flags = baseFlags | (enable ? 0 : inactive);
+        try { wm.updateViewLayout(root, params); }
+        catch (RuntimeException e) {
+            mounted = false;
+            try { wm.removeViewImmediate(root); } catch (RuntimeException ignored) {}
+            listener.unavailable();
+        }
+    }
+
+    void hide() {
+        handler.removeCallbacks(abort);
+        handler.removeCallbacks(warm);
+        handler.removeCallbacks(idle);
+        moving = dragging = scheduled = false;
+        clock.removeFrameCallback(this);
+        root.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 35) sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
+        touch(false);
+        if (web != null) { web.sleep(); handler.postDelayed(idle, 180000); }
+        apply(0f);
+    }
+    void trim() { if (!interactive && !moving && !dragging) discardWeb(); }
+    void destroy() {
+        hide();
+        handler.removeCallbacksAndMessages(null);
+        discardWeb();
+        if (mounted) {
+            mounted = false;
+            try { wm.removeViewImmediate(root); } catch (RuntimeException ignored) {}
+        }
+    }
+    boolean isVisible() { return mounted && root.getVisibility() == View.VISIBLE; }
+
+    private final class Root extends FrameLayout {
+        final int threshold;
+        float x, y;
+        boolean vertical, closing;
+        private OnBackInvokedCallback backAction;
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (Build.VERSION.SDK_INT >= 33) {
+                OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
+                if (dispatcher != null) {
+                    backAction = Panel.this::close;
+                    dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backAction);
+                }
+            }
+        }
+        @Override protected void onDetachedFromWindow() {
+            if (Build.VERSION.SDK_INT >= 33 && backAction != null) {
+                OnBackInvokedDispatcher dispatcher = findOnBackInvokedDispatcher();
+                if (dispatcher != null) dispatcher.unregisterOnBackInvokedCallback(backAction);
+                backAction = null;
+            }
+            super.onDetachedFromWindow();
+        }
+        Root(Context c) {
+            super(c);
+            threshold = ViewConfiguration.get(c).getScaledTouchSlop();
+            setFocusableInTouchMode(true);
+        }
+        @Override public boolean dispatchKeyEvent(KeyEvent key) {
+            if (key.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(key);
+            if (key.getAction() == KeyEvent.ACTION_UP) close();
+            return true;
+        }
+        @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+            if (!interactive || moving) return false;
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                x=e.getX(); y=e.getY();
+                closing = vertical = false;
+                return false;
+            }
+            if (e.getPointerCount() > 1) vertical = true;
+            if (e.getActionMasked() != MotionEvent.ACTION_MOVE || vertical) return false;
+            float dx=x-e.getX(), dy=Math.abs(e.getY()-y);
+            if (dy > threshold && dy >= dx) vertical = true;
+            if (dx > threshold && dx > dy * 1.5f && !vertical) {
+                closing = dragging = true;
+                if (Build.VERSION.SDK_INT >= 35)
+                    sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
+                motion.begin(true, e.getDownTime());
+                previous = 0;
+                pending = 1f;
+                move(1f - dx / Math.max(1, getWidth()), e.getEventTime());
+                handler.postDelayed(abort, 8000);
+                return true;
+            }
+            return false;
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            // Empty space has no child consuming DOWN, so interception stops after it.
+            if (!closing && e.getActionMasked() == MotionEvent.ACTION_MOVE) onInterceptTouchEvent(e);
+            if (!closing) return true;
+            int action = e.getActionMasked();
+            if (action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_UP)
+                move(1f + (e.getX()-x) / Math.max(1, getWidth()), e.getEventTime());
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                closing = false;
+                settle(motion.finish(e.getEventTime(), action == MotionEvent.ACTION_CANCEL), true, false);
+            }
+            return true;
+        }
+    }
+}

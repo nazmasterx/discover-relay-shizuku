@@ -1,65 +1,61 @@
 package dev.novaclient;
 
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
+import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.util.Log;
+import android.net.Uri;
+import android.os.Bundle;
+import android.widget.Toast;
 
-import java.io.FileInputStream;
-import java.security.MessageDigest;
-import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
-
-/** Check the external app before sharing Nova's window or callbacks with it. */
+/** Routing only. Counters are local, transient and contain no URLs or gesture history. */
 final class Provider {
     static final String NOVA = "com.teslacoilsw.launcher";
-    static final String RELAY = "dev.discoverrelay";
-    static final ComponentName BRIDGE = new ComponentName(RELAY, RELAY + ".BridgeService");
-    static final Executor IO = Executors.newSingleThreadExecutor();
-    // GitHub release asset digest for Galgofrit/discover-relay-shizuku v0.1.0.
-    private static final String SHA256 =
-        "910be47bb735ce76af084a5d332dc7aa624223ff54366fdd0c2f5cec788f877a";
-    private static volatile String status = "Waiting for Nova";
-    private static volatile int windows;
-    private static volatile int swipes;
+    static final String GOOGLE = "com.google.android.googlequicksearchbox";
+    static final int APP = 0, WEB = 1, NEWS = 2;
+    static final String[] TITLES = {"Google app", "Discover on the web", "Google News UK"};
+    static final String[] NOTES = {
+        "Open Google on release. Your account and personalised Discover stay in the Google app.",
+        "Slide in google.com. Cards depend on Google and your region. This panel has its own browser session.",
+        "Slide in the UK edition of Google News. These headlines are separate from Discover."
+    };
+    static String status = "Waiting for Nova";
+    static int windows, swipes, frames, late;
 
-    static void report(String text) {
-        status = text;
-        Log.i("NovaRelayClient", text);
+    static int mode(Context c) {
+        return Math.min(NEWS, Math.max(APP, c.getSharedPreferences("panel", 0).getInt("source", APP)));
     }
-
-    static void attached() { windows++; }
-    static void swiped() { swipes++; }
-
-    static String diagnostics() {
-        return status + "\n\nWindow requests: " + windows + "\nSwipe starts: " + swipes;
+    static void setMode(Context c, int m) {
+        c.getSharedPreferences("panel", 0).edit().putInt("source", m).apply();
     }
-
-    static int uid(Context context, String name) {
-        try {
-            return context.getPackageManager().getPackageUid(name, 0);
-        } catch (PackageManager.NameNotFoundException | SecurityException e) {
-            return -1;
+    static int uid(Context c, String name) {
+        try { return c.getPackageManager().getPackageUid(name, 0); }
+        catch (PackageManager.NameNotFoundException | SecurityException e) { return -1; }
+    }
+    static boolean google(Context c) {
+        Intent launch = c.getPackageManager().getLaunchIntentForPackage(GOOGLE);
+        if (launch == null) {
+            Toast.makeText(c, "Enable the Google app first.", Toast.LENGTH_SHORT).show();
+            return false;
         }
+        return launch(c, launch);
     }
-
-    static int verify(Context context) {
+    static boolean article(Context c, Uri uri) {
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) ||
+            uri.getHost() == null || uri.getUserInfo() != null) return false;
+        // Standard Custom Tabs intent. No linked session, referrer, login token or custom headers.
+        Bundle options = new Bundle();
+        options.putBinder("android.support.customtabs.extra.SESSION", null);
+        Intent intent = new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.putExtras(options);
+        return launch(c, intent);
+    }
+    private static boolean launch(Context c, Intent intent) {
         try {
-            ApplicationInfo app = context.getPackageManager().getApplicationInfo(RELAY, 0);
-            if (!app.enabled || app.splitSourceDirs != null && app.splitSourceDirs.length > 0)
-                return -1;
-            MessageDigest hash = MessageDigest.getInstance("SHA-256");
-            try (FileInputStream apk = new FileInputStream(app.sourceDir)) {
-                byte[] buffer = new byte[32768];
-                int count;
-                while ((count = apk.read(buffer)) > 0) hash.update(buffer, 0, count);
-            }
-            StringBuilder hex = new StringBuilder();
-            for (byte b : hash.digest()) hex.append(Integer.toHexString((b & 255) + 256).substring(1));
-            return SHA256.contentEquals(hex) ? app.uid : -1;
-        } catch (Exception e) {
-            return -1;
+            c.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            Toast.makeText(c, "Could not open this app or link.", Toast.LENGTH_SHORT).show();
+            return false;
         }
     }
 }
