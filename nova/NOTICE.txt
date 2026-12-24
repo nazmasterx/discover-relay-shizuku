@@ -1,0 +1,4 @@
+Nova Panel standalone v0.3.0-test
+The two launcher overlay AIDL interfaces are from Nova Rediscovery Companion
+contributors, MIT licence (LICENSE-overlay.txt). The separate upstream relay is
+not included in this APK. There is no affiliation with Google or Nova Launcher.

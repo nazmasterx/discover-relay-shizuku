@@ -1,36 +1,31 @@
-# Nova client for Discover Relay
+# Nova Panel · 0.3 test
 
-Experimental Android companion for Nova Launcher. This is an independent compatibility project. It is not endorsed by Nova, Google or Shizuku.
+An independent, single-APK companion for Nova Launcher. No root, debugging or Shizuku setup on the phone. The standalone Gradle module does not compile the upstream relay. It uses the Gradle wrapper in the parent repository and the MIT-licensed community [overlay interfaces](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient). See [licence](LICENSE-overlay.txt).
 
-The client connects Nova's direct launcher overlay interface to the two-stage AIDL Bridge interface of a separately installed Discover Relay. It does not need internet, display-over-apps or Shizuku permission. The provider remains a separate trust decision. It runs with the access you have granted it. Review the provider before authorising it.
+### Which feed?
 
-The stock Relay project stays in [relay](../relay). Build the client separately. The package identity required by Nova occupies the same installation slot as other Nova companions. Android cannot update a differently signed app in place. Keep a copy of your current companion installer before testing. Leave the launcher and its data intact.
+| Setting | What you see |
+| --- | --- |
+| Google app (default) | The swipe opens Google's app on release. Your account stays with Google. The app can resume its last screen. There are no live native cards during a partial swipe. |
+| Discover on the web | The mobile google.com homepage in a sliding panel. You may only see search. This session is separate from Chrome and the Google app. |
+| Google News UK | A sliding UK news page. This is a different product, only used if selected. |
 
-## What this build tests
+If all you want is a shortcut, Nova can also open Google on a right swipe without installing this APK. Choose None on the Feed page, then assign the gesture in Nova if your version supports it.
 
-This is a debug companion. Its Android package is `com.teslacoilsw.launcherclientproxy` because Nova binds an explicit component. A fresh CI run uses a new debug signing key. Android will generally require uninstalling a previous test companion first. This has no bearing on Nova Launcher or Prime.
+### Setup
 
-The client accepts overlay transactions from the installed Nova UID only. It connects explicitly to the separately installed provider and checks the SHA-256 of the installed base APK against the [upstream 0.1.0 release](https://github.com/Galgofrit/discover-relay-shizuku/releases/tag/v0.1.0). A rebuilt, split or newer Relay will be rejected. A matching digest identifies the published APK, it does not prove safety. Relay itself exports its bridge independently of this client. This client cannot restrict other callers of that separate service.
+1. Save the old companion installer before changing anything. Multiple companions use the same package ID. Uninstall only the old companion if needed. Never uninstall Nova Launcher or clear its data. Revoke previous Shizuku approvals you no longer use.
+2. Install the test APK, open Nova Panel, and choose your source. The Google app option can be tested immediately. Web sources have a Preview button once overlay permission is granted.
+3. The swipe panel needs **Appear on top** (display over other apps). This is a powerful permission. Grant it only if you trust this test build. To remove it, use Android Settings → Apps → Special access → Appear on top.
+4. In Nova Settings select Google under Feed page. Restart Nova. Swipe right from the first page. With infinite scrolling, try Edge swipe. If a swipe gesture was mapped directly to Google, remove that conflicting mapping to test the companion.
+5. Confirm an aborted swipe stays home. Try ten full swipes, rotation, screen lock and returning from an article. After switching sources, the next swipe loads your choice. Nova Panel shows local counts and status. A connected window does not prove the feed loaded.
 
-The in-memory session keeps only the latest window and activity state while connecting. It never replays a swipe. Voice and search requests are deliberately unsupported. The two overlay AIDL files come from [Nova Rediscovery Companion](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient), see [MIT licence](LICENSE-overlay.txt). The provider-side interface comes from this fork's original relay tree.
+### Privacy and performance
 
-## Building
+No background polling, boot receiver, accessibility service, analytics, microphone or Google credentials. The enabled web option can contact Google to warm the selected page on attachment. The browser keeps its own site data, which can be removed with Android's Clear storage for Nova Panel. Authentication and articles belong in an external app. No account session is transferred into the panel. Do not enter your Google password in the overlay.
 
-From the repository root with JDK 17 and Android SDK 36 installed:
+The gesture path coalesces updates through Choreographer, translates a hardware-accelerated view, and uses recent velocity to settle a swipe. Android chooses the actual refresh rate. Counts of long intervals between animation callbacks include gaps in input. They are not an FPS benchmark. A closed web page can retain its scroll position for three minutes unless detached or trimmed by Android. A new window may start at the top.
 
-```sh
-bash relay/gradlew -p nova assembleDebug
-```
+### Build and test
 
-The client is in `nova/build/outputs/apk/debug/`. The [workflow](../.github/workflows/nova.yml) also runs standalone JVM tests, checks signing and permissions and outputs a checksum. It does not run Nova or a physical phone.
-
-## Galaxy verification
-
-1. Confirm that Nova is the default home app. Save the current companion installer. Only remove the old **companion** if you choose to replace it. Keep Nova Launcher, its settings and Prime.
-2. With a trusted, already configured provider, install the client. Open **Nova Relay Client (test)** and confirm both apps are recognised. This APK should never ask for Shizuku access or a Google login.
-3. In Nova Settings select Google on the Feed page and restart Nova. Infinite scroll requires Edge swipe. Swipe right from the leftmost page. Confirm actual stories load and a partial swipe reverses cleanly.
-4. Complete ten swipes, open a story and return, rotate, lock and unlock, then check reconnection after the provider restarts. Record the first failing step, app versions and the client status and counts. No account screenshots or broad logs are needed.
-5. **Waiting for Nova** means no accepted overlay request in this process. **Relay bound** means the external bridge was contacted but has not delivered an overlay. **Overlay connected** means a handle arrived, not that Google rendered the feed. Window and swipe counters show requests received from Nova only.
-6. To revert, uninstall Nova Relay Client (test), reinstall your prior companion from its trusted source and restart Nova. If you no longer use Relay, revoke its Shizuku authorisation.
-
-The original companion integration, Android lifecycle and third-party feed are not guaranteed by this prototype.
+From the repository root use JDK 17 and SDK 36 with `bash relay/gradlew -p nova assembleDebug assembleDebugAndroidTest`. The [CI job](../.github/workflows/nova.yml) runs plain Java tests, verifies signing, checks the permission list, and runs a window test on a disposable Android emulator. The emulator script is for a fresh CI runner only. It exercises the companion, not Nova's proprietary launcher, Google personalisation or Samsung hardware. Each CI build uses a disposable debug key. This is an unofficial prototype and has no affiliation with Nova or Google.
