@@ -52,10 +52,12 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Test overlay lifecycle on Android 15
+        id: android15
         env:
           NOVA_TEST_API: '35'
         run: bash nova/smoke.sh
       - name: Test overlay and app handoff on Android 17
+        if: ${{ !cancelled() && steps.android15.outcome != 'skipped' }}
         env:
           NOVA_TEST_API: '37' 
         run: bash nova/smoke.sh
