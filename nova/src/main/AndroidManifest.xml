@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.teslacoilsw.launcher" />
+        <package android:name="dev.discoverrelay" />
+    </queries>
+    <application android:allowBackup="false" android:usesCleartextTraffic="false"
+        android:label="Nova Relay Client (test)" android:theme="@android:style/Theme.Material.NoActionBar">
+        <activity android:name="dev.novaclient.StatusActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service android:name="com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.android.launcher3.WINDOW_OVERLAY" />
+                <action android:name="com.teslacoilsw.launcher.ACTION_OVERLAY" />
+                <data android:scheme="app" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>
