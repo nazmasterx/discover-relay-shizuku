@@ -1,9 +1,10 @@
-name: Nova client APK
+name: Nova integrated APK
 on:
   push:
-    branches: [nova-compat]
+    branches: [nova-integrated]
     paths:
       - 'nova/**'
+      - 'relay/**'
       - '.github/workflows/nova.yml'
 permissions:
   contents: read
@@ -28,17 +29,25 @@ jobs:
         run: |
           bash relay/gradlew --no-daemon -p nova assembleDebug
           mkdir out
-          cp nova/build/outputs/apk/debug/*.apk out/NovaRelayClient-test.apk
+          cp nova/build/outputs/apk/debug/*.apk out/NovaRelay-0.2.0-test.apk
           cd out
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose NovaRelayClient-test.apk
-          "$tools/aapt" dump badging NovaRelayClient-test.apk > badging.txt
+          "$tools/apksigner" verify --verbose NovaRelay-0.2.0-test.apk
+          "$tools/aapt" dump badging NovaRelay-0.2.0-test.apk > badging.txt
           grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
-          if grep -q '^uses-permission' badging.txt; then cat badging.txt; exit 1; fi
-          sha256sum NovaRelayClient-test.apk | tee SHA256SUMS
+          cat badging.txt
+          if grep -E '^uses-permission.*android.permission.(INTERNET|SYSTEM_ALERT_WINDOW|READ_|WRITE_|RECORD_AUDIO|CAMERA)' badging.txt; then exit 1; fi
+          "$tools/aapt" dump xmltree NovaRelay-0.2.0-test.apk AndroidManifest.xml > manifest.txt
+          grep -F 'com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService' manifest.txt
+          grep -F 'rikka.shizuku.ShizukuProvider' manifest.txt
+          grep -F 'android.permission.INTERACT_ACROSS_USERS_FULL' manifest.txt
+          if grep -F 'dev.discoverrelay.BridgeService' manifest.txt; then exit 1; fi
+          unzip -Z1 NovaRelay-0.2.0-test.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay|NOTICE).txt$' > notices.txt
+          test "$(wc -l < notices.txt)" -eq 3
+          sha256sum NovaRelay-0.2.0-test.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: NovaRelayClient-test
+          name: NovaRelay-0.2.0-test
           path: out/
           if-no-files-found: error
           retention-days: 14
