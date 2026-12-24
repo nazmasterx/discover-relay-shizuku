@@ -2,10 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
         <package android:name="com.teslacoilsw.launcher" />
-        <package android:name="dev.discoverrelay" />
+        <package android:name="com.google.android.googlequicksearchbox" />
     </queries>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
-        android:label="Nova Relay Client (test)" android:theme="@android:style/Theme.Material.NoActionBar">
+        android:label="Nova Relay (test)" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="dev.novaclient.StatusActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -20,5 +20,11 @@
                 <data android:scheme="app" />
             </intent-filter>
         </service>
+        <!-- Shizuku API provider. Never expose the original general bridge. -->
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true" android:multiprocess="false"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
     </application>
 </manifest>
