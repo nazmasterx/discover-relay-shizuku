@@ -1,0 +1,7 @@
+Nova Relay 0.2.0-test is an independent compatibility project.
+It incorporates unchanged RelayManager and ShellRelayService sources and AIDL
+from Galgofrit/discover-relay-shizuku v0.1.0, Apache License 2.0.
+The original external bridge and launcher activity are omitted.
+Overlay interface files by Nova Rediscovery Companion Contributors, MIT.
+Shizuku API and Provider (RikkaApps/Shizuku-API), Apache License 2.0.
+The Shizuku service is separate and is not included in this package.
