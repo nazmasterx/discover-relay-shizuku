@@ -1,0 +1,26 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+android {
+    namespace 'dev.novaclient'
+    compileSdk 36
+    defaultConfig {
+        // Nova looks up this specific component. Only one companion may be installed.
+        applicationId 'com.teslacoilsw.launcherclientproxy'
+        minSdk 30
+        targetSdk 36
+        versionCode 1
+        versionName '0.1.0-test'
+    }
+    buildFeatures { aidl true }
+    sourceSets {
+        main {
+            aidl.srcDirs = ['src/main/aidl', '../relay/app/src/main/aidl']
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
