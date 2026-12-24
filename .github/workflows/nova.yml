@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,5 +51,11 @@ jobs:
           path: out/
           if-no-files-found: error
           retention-days: 14
-      - name: Test overlay lifecycle on an isolated API 35 emulator
+      - name: Test overlay lifecycle on Android 15
+        env:
+          NOVA_TEST_API: '35'
+        run: bash nova/smoke.sh
+      - name: Test overlay and app handoff on Android 17
+        env:
+          NOVA_TEST_API: '37' 
         run: bash nova/smoke.sh
