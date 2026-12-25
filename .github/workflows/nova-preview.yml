@@ -45,7 +45,7 @@ jobs:
           NOVA_TEST_API: ${{ matrix.api }}
           EXPECTED: ${{ inputs.sha256 || 'eb6450688f36ee67cecfc5078c28a24c29e1a5676cbde89fe4277c62f5151699' }}
         run: |
-          set -eu
+          set -euo pipefail
           [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
           echo "$EXPECTED  out/NovaCheck-0.5.apk" | sha256sum -c -
           # Extend the same UI test before its private emulator is torn down.
@@ -55,4 +55,11 @@ jobs:
             cat scripts/nova-preview.py
             echo PY
           } > "$RUNNER_TEMP/preview.sh"
-          bash "$RUNNER_TEMP/preview.sh"
+          # The emulator setup can re-enter diagnostics/test.sh under the KVM
+          # group. Keep the extra test in that path in the disposable checkout.
+          cp "$RUNNER_TEMP/preview.sh" diagnostics/test.sh
+          bash diagnostics/test.sh 2>&1 | tee "$RUNNER_TEMP/preview.log"
+          grep -q '^PREVIEW ' "$RUNNER_TEMP/preview.log"
+          if grep -q '^COMPLETE 8 Attached$' "$RUNNER_TEMP/preview.log"; then
+            grep -q '^PREVIEW original checker process survived Back' "$RUNNER_TEMP/preview.log"
+          fi
