@@ -1,0 +1,36 @@
+name: Native window integration fixture
+on:
+  push:
+    branches: [nova-native]
+    paths:
+      - 'scripts/native-window-test.sh'
+      - '.github/workflows/native-window.yml'
+permissions:
+  contents: read
+jobs:
+  cross_app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 37]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Exercise the companion between separate Android processes
+        env:
+          NOVA_TEST_API: ${{ matrix.api }}
+        run: bash scripts/native-window-test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-report-${{ matrix.api }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
