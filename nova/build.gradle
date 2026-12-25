@@ -16,8 +16,8 @@ android {
         applicationId 'com.teslacoilsw.launcherclientproxy'
         minSdk 30
         targetSdk 36
-        versionCode 6
-        versionName '0.6.0-test'
+        versionCode 7
+        versionName '0.6.1-test'
         testInstrumentationRunner 'dev.novaclient.Smoke'
     }
     buildFeatures { aidl true }

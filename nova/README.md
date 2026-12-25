@@ -1,4 +1,4 @@
-# Nova Panel · 0.6 test
+# Nova Panel · 0.6.1 test
 
 An independent, single-APK companion for Nova Launcher. No root, debugging or Shizuku setup on the phone. The standalone Gradle module does not compile the upstream relay. It uses the Gradle wrapper in the parent repository and the MIT-licensed community [overlay interfaces](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient). See [licence](LICENSE-overlay.txt).
 
@@ -16,9 +16,21 @@ On the Google app setting, a noninteractive light or dark loading preview follow
 
 Google opens only after a committed swipe reaches full width. The companion asks Android to skip a second opening animation and use a plain starting window on Android 13 or later. The OS and Google control the actual transition, the screen that resumes and the subsequent Back gesture. A cold launch can still show a splash screen or delay. The Google app runs in its own task.
 
+### After release
+
+Keep **Google app** selected. Set **After release** to **Standard** first. The preview stays opaque as the slide settles. Nova Panel requests a frame submission callback on its own window before launching Google, with a short fallback if that callback is unavailable. Android gives this companion no signal for Google's first drawn frame, so the reveal runs on a timer after the launch request. It continues through an ordinary Nova pause. Lock, detach or a new press dismiss the panel.
+
+| Setting | Opaque hold | Fade | Use |
+| --- | ---: | ---: | --- |
+| Quick | 24 ms | 72 ms | Google is usually already open |
+| Standard | 84 ms | 96 ms | Start here |
+| Longer | 150 ms | 108 ms | A flash is still visible when Google starts cold |
+
+The timer changes the time that the preview stays visible. Google starts at the same point in the swipe in each mode. With Android animations disabled the preview clears after 52 ms without fading. A very slow cold launch or an early window detach can still show an interruption. No Google screen or account information is sampled.
+
 ### Setup
 
-1. Save the old companion installer and remember your feed choice. These builds share an application ID and have different test keys. Upgrading from v0.3 requires removing just the old companion, which also removes that companion’s preferences and web data. Leave Nova Check installed if you like. To go back, remove only Nova Panel 0.6 and reinstall the saved v0.3 APK. Never uninstall Nova Launcher or clear its data. Revoke previous Shizuku approvals you no longer use.
+1. Save the old companion installer and remember your feed choice. These builds share an application ID and have different test keys. Upgrading from v0.6 requires removing just the old companion, which also removes that companion’s preferences and web data. Leave Nova Check installed if you like. To go back, remove only Nova Panel 0.6.1 and reinstall the saved v0.6 APK. Never uninstall Nova Launcher or clear its data. Revoke previous Shizuku approvals you no longer use.
 2. Install the test APK, open Nova Panel, and choose your source. After granting the permission below, drag the green practice button from the left. Tap it to test a full launch.
 3. The swipe panel needs **Appear on top** (display over other apps). This is a powerful permission. Grant it only if you trust this test build. To remove it, use Android Settings → Apps → Special access → Appear on top.
 4. In Nova Settings select Google under Feed page. Restart Nova. Swipe right from the first page. With infinite scrolling, try Edge swipe. If a swipe gesture was mapped directly to Google, remove that conflicting mapping to test the companion.
