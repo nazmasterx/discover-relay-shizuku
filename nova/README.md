@@ -1,4 +1,4 @@
-# Nova Panel · 0.3 test
+# Nova Panel · 0.6 test
 
 An independent, single-APK companion for Nova Launcher. No root, debugging or Shizuku setup on the phone. The standalone Gradle module does not compile the upstream relay. It uses the Gradle wrapper in the parent repository and the MIT-licensed community [overlay interfaces](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient). See [licence](LICENSE-overlay.txt).
 
@@ -6,16 +6,20 @@ An independent, single-APK companion for Nova Launcher. No root, debugging or Sh
 
 | Setting | What you see |
 | --- | --- |
-| Google app (default) | The swipe opens Google's app on release. Your account stays with Google. The app can resume its last screen. There are no live native cards during a partial swipe. |
+| Google app (default) | A loading preview tracks the drag. The panel settles to full width, then opens Google’s app. Your account stays with Google. The app can resume its last screen. There are no live native cards during a partial swipe. |
 | Discover on the web | The mobile google.com homepage in a sliding panel. You may only see search. This session is separate from Chrome and the Google app. |
 | Google News UK | A sliding UK news page. This is a different product, only used if selected. |
 
-If all you want is a shortcut, Nova can also open Google on a right swipe without installing this APK. Choose None on the Feed page, then assign the gesture in Nova if your version supports it.
+### The slide
+
+On the Google app setting, a noninteractive light or dark loading preview follows your finger. Reverse your swipe before releasing to cancel. The final motion uses remaining distance and recent velocity, and respects disabled system animators. There are no captured screens or cached stories. The preview is drawn locally using Android graphics and the installed app icon.
+
+Google opens only after a committed swipe reaches full width. The companion asks Android to skip a second opening animation and use a plain starting window on Android 13 or later. The OS and Google control the actual transition, the screen that resumes and the subsequent Back gesture. A cold launch can still show a splash screen or delay. The Google app runs in its own task.
 
 ### Setup
 
-1. Save the old companion installer before changing anything. Multiple companions use the same package ID. Uninstall only the old companion if needed. Never uninstall Nova Launcher or clear its data. Revoke previous Shizuku approvals you no longer use.
-2. Install the test APK, open Nova Panel, and choose your source. The Google app option can be tested immediately. Web sources have a Preview button once overlay permission is granted.
+1. Save the old companion installer and remember your feed choice. These builds share an application ID and have different test keys. Upgrading from v0.3 requires removing just the old companion, which also removes that companion’s preferences and web data. Leave Nova Check installed if you like. To go back, remove only Nova Panel 0.6 and reinstall the saved v0.3 APK. Never uninstall Nova Launcher or clear its data. Revoke previous Shizuku approvals you no longer use.
+2. Install the test APK, open Nova Panel, and choose your source. After granting the permission below, drag the green practice button from the left. Tap it to test a full launch.
 3. The swipe panel needs **Appear on top** (display over other apps). This is a powerful permission. Grant it only if you trust this test build. To remove it, use Android Settings → Apps → Special access → Appear on top.
 4. In Nova Settings select Google under Feed page. Restart Nova. Swipe right from the first page. With infinite scrolling, try Edge swipe. If a swipe gesture was mapped directly to Google, remove that conflicting mapping to test the companion.
 5. Confirm an aborted swipe stays home. Try ten full swipes, rotation, screen lock and returning from an article. After switching sources, the next swipe loads your choice. Nova Panel shows local counts and status. A connected window does not prove the feed loaded.
@@ -28,4 +32,4 @@ The gesture path coalesces updates through Choreographer, translates a hardware-
 
 ### Build and test
 
-From the repository root use JDK 17 and SDK 36 with `bash relay/gradlew -p nova assembleDebug assembleDebugAndroidTest`. The [CI job](../.github/workflows/nova.yml) runs plain Java tests, verifies signing, checks the permission list, and runs a window test on a disposable Android emulator. The emulator script is for a fresh CI runner only. It exercises the companion, not Nova's proprietary launcher, Google personalisation or Samsung hardware. Each CI build uses a disposable debug key. This is an unofficial prototype and has no affiliation with Nova or Google.
+From the repository root use JDK 17 and SDK 36 with `bash relay/gradlew -p nova assembleDebug assembleDebugAndroidTest`. The [CI job](../.github/workflows/nova.yml) runs plain Java tests, verifies signing, checks the permission list and exercises the same signed APK on disposable Android 15 and 17 Play emulators. The test-only APK captures the setup and intermediate swipe over the local settings screen. It checks the Google foreground app by package name. No test code is in the regular APK. The emulator script is for a fresh CI runner only. It exercises the companion, not Nova's proprietary launcher, Google personalisation or Samsung hardware. Each CI build uses a disposable debug key. This is an unofficial prototype and has no affiliation with Nova or Google.
