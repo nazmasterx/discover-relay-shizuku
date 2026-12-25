@@ -11,6 +11,9 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.View;
+import android.view.MotionEvent;
+import android.view.InputDevice;
+import android.graphics.Rect;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 import java.io.File;
@@ -129,6 +132,46 @@ public final class Smoke extends Instrumentation implements Panel.Listener {
             });
         }
     }
+    private void pointer(long time, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(time,SystemClock.uptimeMillis(),action,x,y,0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try { sendPointerSync(event); } finally { event.recycle(); }
+    }
+    private void practice() {
+        // Replay an actual drag on our own visible practice button. A reversal
+        // should still reach the activity while the preview is on screen.
+        UiAutomation automation = getUiAutomation();
+        Rect rect = new Rect();
+        until(() -> {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root == null || !host.getPackageName().contentEquals(root.getPackageName())) return false;
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText("Swipe here")) {
+                if (n.isVisibleToUser() && n.isClickable()) {
+                    n.getBoundsInScreen(rect);
+                    return rect.width() > 100 && rect.height() > 15;
+                }
+            }
+            return false;
+        }, "practice control not visible");
+        ui(() -> require(host.hasWindowFocus(),"settings not visible for practice drag"));
+        long t = SystemClock.uptimeMillis();
+        float x = rect.left + .08f*rect.width(), y=rect.exactCenterY();
+        pointer(t,MotionEvent.ACTION_DOWN,x,y);
+        for (int j=1;j<=9;++j) {
+            SystemClock.sleep(18);
+            pointer(t,MotionEvent.ACTION_MOVE,x+j*rect.width()*.061f,y);
+        }
+        waitForIdleSync();
+        ui(() -> require(((StatusActivity)host).practiceProgress()>.5f, "actual drag dropped"));
+        for (int j=8;j>=0;--j) {
+            SystemClock.sleep(17);
+            pointer(t,MotionEvent.ACTION_MOVE,x+j*rect.width()*.061f,y);
+        }
+        pointer(t,MotionEvent.ACTION_UP,x,y);
+        SystemClock.sleep(420);
+        ui(() -> require(((StatusActivity)host).practiceProgress()==0 &&
+            Provider.launches==0 && host.hasWindowFocus(), "practice reversal launched Google"));
+    }
     private void exercise() throws Exception {
         require("ranchu".equals(Build.HARDWARE) || "goldfish".equals(Build.HARDWARE),
             "Smoke tests require the disposable Android emulator");
@@ -136,6 +179,7 @@ public final class Smoke extends Instrumentation implements Panel.Listener {
         host = startActivitySync(new Intent(getTargetContext(), StatusActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         waitForIdleSync();
+        practice();
         ui(() -> {
             require(Provider.mode(host) == Provider.APP, "fresh install defaults to Google app");
             panel = new Panel(host, this);
@@ -231,7 +275,7 @@ public final class Smoke extends Instrumentation implements Panel.Listener {
         try {
             exercise();
             checkAppHandoff();
-            result.putString("stream", "NOVA_SMOKE_PASS · callbacks=" + samples + " · " + handoff);
+            result.putString("stream", "NOVA_SMOKE_PASS · practice drag verified · callbacks=" + samples + " · " + handoff);
         } catch (Throwable e) {
             outcome = Activity.RESULT_CANCELED;
             result.putString("stream", "NOVA_SMOKE_FAIL " + Log.getStackTraceString(e));
