@@ -1,0 +1,4 @@
+Nova Check 0.5
+The two launcher overlay AIDL interfaces are from Nova Rediscovery Companion
+contributors, MIT licence (LICENSE-overlay.txt). The original upstream Relay
+is not included. This project is independent of Samsung, Google and Nova.

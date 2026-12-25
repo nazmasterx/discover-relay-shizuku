@@ -1,0 +1,35 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+def notices = tasks.register('prepareNotices', Sync) {
+    from('../LICENSE') { rename { 'Apache-2.0.txt' } }
+    from('../nova/LICENSE-overlay.txt')
+    from('NOTICE.txt')
+    into layout.buildDirectory.dir('generated/notices/assets')
+}
+
+android {
+    namespace 'dev.novaclient'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.novaclient.routecheck'
+        minSdk 33
+        targetSdk 36
+        versionCode 5
+        versionName '0.5'
+    }
+    buildFeatures { aidl true }
+    sourceSets {
+        main {
+            aidl.srcDir('../nova/src/main/aidl')
+            res.srcDir('../nova/src/main/res')
+            assets.srcDir(notices)
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+tasks.named('preBuild').configure { dependsOn(notices) }
