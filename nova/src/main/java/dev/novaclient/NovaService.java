@@ -60,7 +60,7 @@ public class NovaService extends Service implements Panel.Listener {
 
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (panel != null) panel.hide();
+        if (panel != null) panel.configurationChanged();
     }
 
     private void reset() {
@@ -147,13 +147,17 @@ public class NovaService extends Service implements Panel.Listener {
             if ((state & 2) != 0) onResume(); else onPause();
         }
         @Override public void startScroll() {
-            submit(() -> { Provider.swipes++; session.gesture(Panel::start); });
+            long when = SystemClock.uptimeMillis();
+            submit(() -> { Provider.swipes++; session.gesture(p -> p.start(when)); });
         }
         @Override public void onScroll(float p) {
             // Pool messages, preserve Binder order, and apply only one translation per frame.
             if (Float.isFinite(p)) main.obtainMessage(1, Float.floatToIntBits(p), 0, this).sendToTarget();
         }
-        @Override public void endScroll() { submit(() -> session.gesture(Panel::end)); }
+        @Override public void endScroll() {
+            long when = SystemClock.uptimeMillis();
+            submit(() -> session.gesture(p -> p.end(when)));
+        }
         @Override public void closeOverlay(int flags) { submit(() -> session.gesture(p -> p.close(flags != 0))); }
         @Override public void openOverlay(int flags) { submit(() -> session.gesture(p -> p.open(flags != 0))); }
         @Override public boolean hasOverlayContent() { return Settings.canDrawOverlays(NovaService.this); }

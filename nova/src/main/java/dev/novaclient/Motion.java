@@ -9,8 +9,10 @@ final class Motion {
     private final float[] positions = new float[SAMPLES];
     private int last, count;
     private boolean startedOpen;
+    private float speed;
 
     void begin(boolean open, long timeMillis) {
+        speed = 0;
         startedOpen = open;
         count = 1;
         last = 0;
@@ -31,6 +33,7 @@ final class Motion {
     }
 
     boolean finish(long timeMillis, boolean cancelled) {
+        speed = 0;
         if (cancelled) return startedOpen;
         long now = Math.max(timeMillis, times[last]);
         float position = positions[last];
@@ -43,12 +46,37 @@ final class Motion {
             if (age < 0 || age > WINDOW_MS) continue;
             float velocity = (position - positions[index]) / Math.max(18L, age);
             if (Math.abs(velocity) >= 0.00065f) {
+                speed = velocity;
                 projection = Math.max(-0.42f, Math.min(0.42f, velocity * 100f));
             }
             break;
         }
         // Inside the central 10% band, favour the page that was already visible.
         return startedOpen ? position + projection > 0.45f : position + projection >= 0.55f;
+    }
+
+    // Duration is a function of remaining travel and release velocity. Keeping
+    // the normalised initial slope in [0,3] prevents overshoot and bounce.
+    int settleMillis(float remaining, boolean useVelocity) {
+        if (!Float.isFinite(remaining) || remaining == 0) return 0;
+        float distance = Math.min(1f,Math.abs(remaining));
+        float rest = 60f + 154f*(float)Math.sqrt(distance);
+        if (useVelocity && speed*remaining > 0)
+            rest = Math.min(rest, Math.max(56f, 2.25f*distance/Math.abs(speed)));
+        return Math.round(rest);
+    }
+
+    float slope(float remaining, int ms, boolean useVelocity) {
+        if (!useVelocity || remaining == 0 || !Float.isFinite(remaining)) return 2.25f;
+        if (speed*remaining <= 0) return 0;
+        return Math.min(3f, ms*speed/remaining);
+    }
+
+    static float advance(float fraction, float initialSlope) {
+        if (fraction >= 1f) return 1f;
+        if (fraction <= 0f) return 0f;
+        float r = 1f-fraction;
+        return fraction*fraction*(3f-2f*fraction)+initialSlope*fraction*r*r;
     }
 
     static int duration(float distance) {

@@ -38,7 +38,14 @@ final class Panel implements Choreographer.FrameCallback {
     private final int baseFlags = FLAG_LAYOUT_IN_SCREEN | FLAG_HARDWARE_ACCELERATED;
     private final int inactive = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE;
     private final Runnable idle = this::discardWeb;
-    private final Runnable abort = this::hide;
+    private final Runnable abort = this::checkIdle;
+    private final Runnable releaseWindow = this::hide;
+    private final android.graphics.drawable.ColorDrawable scrim =
+        new android.graphics.drawable.ColorDrawable(0xff000000);
+    private long lastSample, blockAutoOpenUntil;
+    private float initialSlope;
+    private boolean launching, pendingBoundary, handedOff;
+    private SwipePreview preview;
     private final int ink, surface, accent, dim;
     private WebPanel web;
     private boolean mounted, scheduled, moving, dragging, interactive, eligible = true;
@@ -74,8 +81,16 @@ final class Panel implements Choreographer.FrameCallback {
         params.windowAnimations = 0;
         root = new Root(context);
         root.setVisibility(View.GONE);
+        scrim.setAlpha(0);
+        root.setBackground(scrim);
         sheet = new LinearLayout(context);
         sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, android.graphics.Outline outline) {
+                int r = Math.min(dp(26),Math.round((1f-shown)*v.getWidth()*.82f));
+                outline.setRoundRect(-r,0,v.getWidth(),v.getHeight(),r);
+            }
+        });
         sheet.setBackgroundColor(surface);
         sheet.setOnApplyWindowInsetsListener((v, w) -> {
             Insets in = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -137,6 +152,17 @@ final class Panel implements Choreographer.FrameCallback {
         discardWeb();
         mode = next;
         sheet.removeAllViews();
+        sheet.setClipToOutline(mode == Provider.APP);
+        preview = null;
+        if (mode == Provider.APP) {
+            boolean night = (context.getResources().getConfiguration().uiMode &
+                Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+            sheet.setBackgroundColor(SwipePreview.paper(night));
+            preview = new SwipePreview(context,night);
+            sheet.addView(preview,MATCH_PARENT,MATCH_PARENT);
+            return;
+        }
+        sheet.setBackgroundColor(surface);
         LinearLayout bar = new LinearLayout(context);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -144,33 +170,22 @@ final class Panel implements Choreographer.FrameCallback {
         dismiss.setTextSize(24);
         dismiss.setContentDescription("Close panel");
         bar.addView(dismiss);
-        TextView title = label(mode == Provider.WEB ? "google.com" :
-            mode == Provider.NEWS ? "UK news" : "Nova Panel", 16, ink);
+        TextView title = label(mode == Provider.WEB ? "google.com" : "UK news", 16, ink);
         title.setSingleLine(true);
         bar.addView(title, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
         sheet.addView(bar, MATCH_PARENT, WRAP_CONTENT);
-        if (mode == Provider.APP) {
-            LinearLayout page = new LinearLayout(context);
-            page.setGravity(Gravity.CENTER_VERTICAL);
-            page.setOrientation(LinearLayout.VERTICAL);
-            page.setPadding(dp(24), 0, dp(24), dp(30));
-            ImageView icon = new ImageView(context);
-            icon.setImageResource(R.drawable.nova_mark);
-            icon.setPadding(dp(8), 0, 0, 0);
-            page.addView(icon, dp(80), dp(72));
-            page.addView(label("Discover", 36, ink));
-            page.addView(label("Keep swiping to open the Google app", 17, dim));
-            page.addView(action("Open Google  →", this::openGoogle));
-            sheet.addView(page, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
-        } else {
-            bar.addView(action("Refresh", () -> { if (web != null) web.reload(); }));
-            bar.addView(action("Google app", this::openGoogle));
-            web = new WebPanel(context, mode == Provider.NEWS, uri -> {
-                if (interactive && allowed() && Provider.article(context, uri)) hide();
-            });
-            sheet.addView(web, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
-            if (eligible) handler.postDelayed(warm, 400);
-        }
+        bar.addView(action("Refresh", () -> { if (web != null) web.reload(); }));
+        bar.addView(action("Google app", this::openGoogle));
+        web = new WebPanel(context, mode == Provider.NEWS, uri -> {
+            if (interactive && allowed() && Provider.article(context, uri)) hide();
+        });
+        sheet.addView(web, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        if (eligible) handler.postDelayed(warm, 400);
+    }
+
+    void configurationChanged() {
+        hide();
+        if (mode == Provider.APP) mode = -1;
     }
 
     private void openGoogle() {
@@ -203,50 +218,84 @@ final class Panel implements Choreographer.FrameCallback {
         else if (mounted && !dragging && !interactive && !moving) configure();
     }
 
-    void start() {
-        if (!reveal()) return;
+    void start() { start(SystemClock.uptimeMillis()); }
+    void start(long when) {
+        if (handedOff || !reveal()) return;
+        launching = pendingBoundary = false;
         dragging = true;
         moving = false;
-        motion.begin(false, SystemClock.uptimeMillis());
+        lastSample = when;
+        motion.begin(false, when);
+        if (shown != 0f) motion.move(shown, when);
         pending = shown;
         handler.postDelayed(abort, 8000);
     }
 
+    private void checkIdle() {
+        if (!dragging) return;
+        long left = lastSample + 8000 - SystemClock.uptimeMillis();
+        if (left > 0) handler.postDelayed(abort,left);
+        else hide();
+    }
+
     void move(float value, long millis) {
         if (!dragging) return;
+        lastSample = millis;
         pending = motion.move(value, millis);
         post();
     }
-    void end() {
+    void end() { end(SystemClock.uptimeMillis()); }
+    void end(long when) {
         if (!dragging) return;
-        boolean commit = motion.finish(SystemClock.uptimeMillis(), false);
+        boolean commit = motion.finish(when, false);
         settle(commit, true, commit);
     }
     void open(boolean animate) {
+        if (launching || handedOff || SystemClock.uptimeMillis() < blockAutoOpenUntil) return;
         if (reveal()) settle(true, animate, true);
     }
     void close() { close(true); }
     void close(boolean animate) {
-        if (!mounted || root.getVisibility() != View.VISIBLE) return;
+        if (!isVisible()) return;
+        if (handedOff) { hide(); return; }
         settle(false, animate, false);
     }
 
     private void settle(boolean open, boolean animate, boolean launch) {
         handler.removeCallbacks(abort);
+        boolean fromDrag = dragging;
         if (dragging) apply(pending);
         dragging = false;
         moving = false;
-        if (open && launch && mode == Provider.APP) {
-            if (allowed() && Provider.google(context)) { hide(); return; }
-        }
+        pendingBoundary = false;
+        launching = open && launch && mode == Provider.APP;
         from = shown;
         goal = open ? 1f : 0f;
-        length = animate && ValueAnimator.areAnimatorsEnabled() ? Motion.duration(goal-from)*1000000L : 0L;
+        int millis = mode == Provider.APP ? motion.settleMillis(goal-from,fromDrag)
+                                        : Motion.duration(goal-from);
+        initialSlope = mode == Provider.APP ? motion.slope(goal-from,millis,fromDrag) : 3f;
+        length = animate && ValueAnimator.areAnimatorsEnabled() ? millis * 1000000L : 0L;
         if (length == 0) { finish(); return; }
         since = 0;
         moving = true;
         post();
     }
+
+    private void handoff() {
+        pendingBoundary = false;
+        if (!launching || !isVisible() || mode != Provider.APP || !allowed()) {
+            hide();
+            return;
+        }
+        launching = false;
+        handedOff = true;
+        if (!Provider.google(context)) { hide(); return; }
+        blockAutoOpenUntil = SystemClock.uptimeMillis() + 500;
+        // The non-focusable, non-touchable window leaves with Nova's onPause.
+        // If Nova delivers no pause, remove it after at most two frame periods.
+        handler.postDelayed(releaseWindow, Math.max(16,Math.min(40, 2*budget/1000000)));
+    }
+
     private void post() {
         if (!scheduled) {
             scheduled = true;
@@ -256,7 +305,9 @@ final class Panel implements Choreographer.FrameCallback {
 
     @Override public void doFrame(long nanos) {
         scheduled = false;
-        if (!mounted || !eligible || (!moving && !dragging)) return;
+        if (!mounted || !eligible) return;
+        if (pendingBoundary) { handoff(); return; }
+        if (!moving && !dragging) return;
         if (previous != 0) {
             Provider.frames++;
             if (nanos - previous > budget * 1.5f) Provider.late++;
@@ -266,14 +317,20 @@ final class Panel implements Choreographer.FrameCallback {
         if (since == 0) since = nanos;
         float elapsed = (float)(nanos - since) / length;
         if (elapsed >= 1f) { finish(); return; }
-        float r = 1f - elapsed;
-        apply(goal + (from - goal) * r * r * r);
+        apply(from + (goal - from) * Motion.advance(elapsed,initialSlope));
         post();
     }
 
     private void apply(float p) {
         if (shown == p) return;
+        float old = shown;
         shown = p;
+        if (preview != null) {
+            scrim.setAlpha((int)(74*p));
+            if (old > .85f || p > .85f) sheet.invalidateOutline();
+            // Settle the loading artwork into a plain surface on release.
+            preview.setAlpha(launching ? Math.min(1f,.18f + (1f-p)*5.5f) : 1f);
+        }
         sheet.setTranslationX((p - 1f) * Math.max(1,root.getWidth()));
         listener.progress(p);
     }
@@ -282,6 +339,14 @@ final class Panel implements Choreographer.FrameCallback {
         moving = false;
         if (goal == 0f) { hide(); return; }
         apply(1f);
+        if (launching) {
+            // Wait one frame for the last translation to reach the renderer.
+            // A late close, screen lock or pause still cancels the launch.
+            pendingBoundary = true;
+            post();
+            return;
+        }
+        if (mode == Provider.APP) { hide(); return; }
         if (Build.VERSION.SDK_INT >= 35) sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
         touch(true);
     }
@@ -299,6 +364,9 @@ final class Panel implements Choreographer.FrameCallback {
     }
 
     void hide() {
+        handler.removeCallbacks(releaseWindow);
+        launching = pendingBoundary = handedOff = false;
+        scrim.setAlpha(0);
         handler.removeCallbacks(abort);
         handler.removeCallbacks(warm);
         handler.removeCallbacks(idle);
@@ -370,7 +438,8 @@ final class Panel implements Choreographer.FrameCallback {
                 closing = dragging = true;
                 if (Build.VERSION.SDK_INT >= 35)
                     sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH);
-                motion.begin(true, e.getDownTime());
+                lastSample = e.getDownTime();
+                motion.begin(true, lastSample);
                 previous = 0;
                 pending = 1f;
                 move(1f - dx / Math.max(1, getWidth()), e.getEventTime());
