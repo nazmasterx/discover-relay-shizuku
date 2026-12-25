@@ -25,6 +25,14 @@ final class Provider {
     static int windows, swipes, frames, late;
     static volatile int launches;
 
+    static int timing(Context c) {
+        int n=c.getSharedPreferences("panel",0).getInt("reveal",1);
+        return n>=0 && n<=2 ? n : 1;
+    }
+    static void setTiming(Context c,int n) {
+        if (n<0 || n>2) return;
+        c.getSharedPreferences("panel",0).edit().putInt("reveal",n).apply();
+    }
     static int mode(Context c) {
         return Math.min(NEWS, Math.max(APP, c.getSharedPreferences("panel", 0).getInt("source", APP)));
     }

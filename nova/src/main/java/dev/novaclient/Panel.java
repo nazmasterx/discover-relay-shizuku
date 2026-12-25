@@ -47,7 +47,11 @@ final class Panel implements Choreographer.FrameCallback {
         new android.graphics.drawable.ColorDrawable(0xff000000);
     private long lastSample, blockAutoOpenUntil;
     private float initialSlope;
-    private boolean launching, pendingBoundary, handedOff;
+    private boolean launching, handedOff;
+    private Runnable frameCommit;
+    private long revealStart;
+    private Reveal revealTiming;
+    private final Runnable beginFade = this::post;
     private SwipePreview preview;
     private final int ink, surface, accent, dim;
     private WebPanel web;
@@ -203,7 +207,7 @@ final class Panel implements Choreographer.FrameCallback {
     }
 
     private boolean reveal() {
-        if (!mounted || !allowed()) return false;
+        if (!mounted || handedOff || !allowed()) return false;
         configure();
         handler.removeCallbacks(idle);
         handler.removeCallbacks(warm);
@@ -216,15 +220,23 @@ final class Panel implements Choreographer.FrameCallback {
         return true;
     }
     void resumed(boolean active) {
+        boolean returning = !eligible;
         eligible = active;
+        // Launcher pause commonly arrives before Google has drawn. Only a
+        // successful launch gets to finish the short, bounded visual transition.
+        if (handedOff) {
+            if (active && returning) hide();
+            return;
+        }
         if (!active) hide();
-        else if (mounted && !dragging && !interactive && !moving) configure();
+        else if (mounted && !dragging && !interactive && !moving && !launching) configure();
     }
 
     void start() { start(SystemClock.uptimeMillis()); }
     void start(long when) {
         if (handedOff || !reveal()) return;
-        launching = pendingBoundary = false;
+        cancelCommit();
+        launching = false;
         dragging = true;
         moving = false;
         lastSample = when;
@@ -260,7 +272,7 @@ final class Panel implements Choreographer.FrameCallback {
     void close() { close(true); }
     void close(boolean animate) {
         if (!isVisible()) return;
-        if (handedOff) { hide(); return; }
+        if (handedOff) return; // Already closing. New presses and detach still hide immediately.
         settle(false, animate, false);
     }
 
@@ -270,7 +282,7 @@ final class Panel implements Choreographer.FrameCallback {
         if (dragging) apply(pending);
         dragging = false;
         moving = false;
-        pendingBoundary = false;
+        cancelCommit();
         launching = open && launch && mode == Provider.APP;
         from = shown;
         goal = open ? 1f : 0f;
@@ -284,21 +296,75 @@ final class Panel implements Choreographer.FrameCallback {
         post();
     }
 
+    private void cancelCommit() {
+        Runnable old = frameCommit;
+        frameCommit = null;
+        if (old == null) return;
+        handler.removeCallbacks(old);
+        root.removeCallbacks(old);
+        ViewTreeObserver observer=root.getViewTreeObserver();
+        if (observer.isAlive()) observer.unregisterFrameCommitCallback(old);
+    }
+
+    private void awaitFullFrame() {
+        // The callback is for our own surface. It says nothing about the first
+        // frame in the Google app. A stale callback must never open a new session.
+        Runnable committed = new Runnable() {
+            @Override public void run() {
+                if (Looper.myLooper()!=Looper.getMainLooper()) {
+                    handler.post(this);
+                    return;
+                }
+                if (frameCommit != this) return;
+                cancelCommit();
+                handoff();
+            }
+        };
+        frameCommit = committed;
+        ViewTreeObserver observer=root.getViewTreeObserver();
+        if (root.isHardwareAccelerated() && observer.isAlive()) {
+            observer.registerFrameCommitCallback(committed);
+            root.invalidate();
+        } else {
+            root.postOnAnimation(committed);
+        }
+        // Some OEMs can suppress a commit if a held slide is already at 100%.
+        // Never leave an unresponsive panel waiting for it.
+        handler.postDelayed(committed, 96);
+    }
+
     private void handoff() {
-        pendingBoundary = false;
         if (!launching || !isVisible() || mode != Provider.APP || !allowed()) {
             hide();
             return;
         }
         launching = false;
-        handedOff = true;
+        revealTiming = Reveal.choose(Provider.timing(context), ValueAnimator.areAnimatorsEnabled());
         if (!Provider.google(context)) { hide(); return; }
+        handedOff = true;
+        revealStart = System.nanoTime();
         blockAutoOpenUntil = SystemClock.uptimeMillis() + 500;
-        // Drop the drawer at the next frame or immediately on launcher pause.
-        // A bounded fallback also covers a display that stops producing frames.
-        root.postOnAnimation(releaseWindow);
-        handler.postDelayed(releaseWindow,40);
+        // The full-width sheet completely covers the scrim. Remove that layer
+        // now so that fading the sheet cannot introduce an extra dark frame.
+        scrim.setAlpha(0);
+        if (revealTiming.fadeMs == 0) {
+            handler.postDelayed(releaseWindow,revealTiming.holdMs);
+        } else {
+            handler.postDelayed(beginFade,revealTiming.holdMs);
+            handler.postDelayed(releaseWindow,revealTiming.deadlineMs);
+        }
     }
+
+    private void fade(long nanos) {
+        float opacity = revealTiming.opacity(nanos - revealStart);
+        if (opacity <= 0f) { hide(); return; }
+        sheet.setAlpha(opacity);
+        post();
+    }
+
+    boolean inHandoff() { return handedOff; }
+    float windowAlpha() { return sheet.getAlpha(); }
+    float artworkAlpha() { return preview==null ? 1f : preview.getAlpha(); }
 
     private void post() {
         if (!scheduled) {
@@ -309,8 +375,9 @@ final class Panel implements Choreographer.FrameCallback {
 
     @Override public void doFrame(long nanos) {
         scheduled = false;
-        if (!mounted || !eligible) return;
-        if (pendingBoundary) { handoff(); return; }
+        if (!mounted) return;
+        if (handedOff) { fade(nanos); return; }
+        if (!eligible) return;
         if (!moving && !dragging) return;
         if (previous != 0) {
             Provider.frames++;
@@ -332,8 +399,6 @@ final class Panel implements Choreographer.FrameCallback {
         if (preview != null) {
             scrim.setAlpha((int)(74*p));
             if (old > .85f || p > .85f) sheet.invalidateOutline();
-            // Settle the loading artwork into a plain surface on release.
-            preview.setAlpha(launching ? Math.min(1f,.18f + (1f-p)*5.5f) : 1f);
         }
         sheet.setTranslationX((p - 1f) * Math.max(1,root.getWidth()));
         listener.progress(p);
@@ -344,10 +409,7 @@ final class Panel implements Choreographer.FrameCallback {
         if (goal == 0f) { hide(); return; }
         apply(1f);
         if (launching) {
-            // Wait one frame for the last translation to reach the renderer.
-            // A late close, screen lock or pause still cancels the launch.
-            pendingBoundary = true;
-            post();
+            awaitFullFrame();
             return;
         }
         if (mode == Provider.APP) { hide(); return; }
@@ -368,9 +430,10 @@ final class Panel implements Choreographer.FrameCallback {
     }
 
     void hide() {
-        root.removeCallbacks(releaseWindow);
+        cancelCommit();
+        handler.removeCallbacks(beginFade);
         handler.removeCallbacks(releaseWindow);
-        launching = pendingBoundary = handedOff = false;
+        launching = handedOff = false;
         scrim.setAlpha(0);
         handler.removeCallbacks(abort);
         handler.removeCallbacks(warm);
@@ -378,6 +441,7 @@ final class Panel implements Choreographer.FrameCallback {
         moving = dragging = scheduled = false;
         clock.removeFrameCallback(this);
         root.setVisibility(View.GONE);
+        sheet.setAlpha(1f);
         if (Build.VERSION.SDK_INT >= 35) sheet.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_DEFAULT);
         touch(false);
         if (web != null) { web.sleep(); handler.postDelayed(idle, 180000); }

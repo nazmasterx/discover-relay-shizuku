@@ -19,7 +19,9 @@ public final class StatusActivity extends Activity implements Panel.Listener {
     private final LinearLayout[] cards = new LinearLayout[3];
     private final TextView[] marks = new TextView[3];
     private TextView setup, stats, permissionLabel, extra;
-    private LinearLayout more;
+    private LinearLayout more, timing;
+    private final Button[] choices = new Button[3];
+    private TextView timingDetail;
     private Button permission, test;
     private Panel demo;
     private boolean expanded;
@@ -68,6 +70,49 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         b.setOnClickListener(v -> event.run());
         return b;
     }
+    private void showTiming(int speed) {
+        for (int i=0; i<choices.length; i++) {
+            Button v=choices[i];
+            boolean selected=speed==i;
+            v.setSelected(selected);
+            v.setTextColor(selected ? buttonInk : ink);
+            v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30298c79),
+                tile(selected ? mint : bg,0),null));
+        }
+        timingDetail.setText(speed == 0 ? "A short fade when Google opens quickly."
+            : speed == 2 ? "The preview stays a little longer while Google opens."
+            : "If you see a flash after release, try Longer.");
+    }
+
+    private void addTiming(LinearLayout page) {
+        timing=box(LinearLayout.VERTICAL);
+        timing.setPadding(d(16),d(12),d(16),d(13));
+        timing.setBackground(tile(card,0));
+        block(page,timing,12);
+        line(timing,"After release",16,ink,true);
+        LinearLayout strip=box(LinearLayout.HORIZONTAL);
+        block(timing,strip,9);
+        String[] names={"Quick","Standard","Longer"};
+        for (int i=0;i<choices.length;i++) {
+            final int pos=i;
+            Button b=choices[i]=action(names[i],() -> {
+                Provider.setTiming(this,pos);
+                showTiming(pos);
+            });
+            b.setTextSize(14);
+            b.setMinHeight(d(48));
+            b.setMinimumHeight(d(48));
+            b.setPadding(d(3),d(7),d(3),d(7));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+            if(i!=0) lp.setMarginStart(d(6));
+            strip.addView(b,lp);
+        }
+        timingDetail=line(timing,"",13,body,false);
+        timingDetail.setPadding(0,d(9),0,d(1));
+        timingDetail.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        showTiming(Provider.timing(this));
+    }
+
     private void select(int choice) {
         for (int i=0;i<3;i++) {
             boolean selected = i == choice;
@@ -78,6 +123,7 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         }
         more.setVisibility(expanded ? View.VISIBLE : View.GONE);
         extra.setText(expanded ? "Hide web options   −" : "Other feed options   ＋");
+        timing.setVisibility(choice==Provider.APP ? View.VISIBLE : View.GONE);
         test.setText(choice == Provider.APP ? "Swipe here to try   →" : "Preview panel");
     }
 
@@ -104,7 +150,7 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         LinearLayout title = box(LinearLayout.HORIZONTAL);
         LinearLayout intro = box(LinearLayout.VERTICAL);
         title.addView(intro,new LinearLayout.LayoutParams(0,-2,1f));
-        line(intro,"NOVA PANEL   /   0.6",12,mint,true).setLetterSpacing(.12f);
+        line(intro,"NOVA PANEL   /   0.6.1",12,mint,true).setLetterSpacing(.12f);
         line(intro,"Swipe right",32,ink,true).setAccessibilityHeading(true);
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.nova_mark);
@@ -151,6 +197,7 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         test = action("Preview panel",this::preview);
         test.setOnTouchListener(new Practice());
         block(help,test,14);
+        addTiming(page);
         stats = line(page,"",13,mint,false);
         stats.setPadding(0,d(20),0,d(4));
         line(page,"The preview draws only loading shapes. Google controls the feed and Back. Only the optional web panels load pages inside Nova Panel.",13,body,false);
@@ -262,5 +309,16 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         Toast.makeText(this,"Check Appear on top and try again.",Toast.LENGTH_SHORT).show();
     }
     @Override protected void onResume() { super.onResume(); update(); }
-    @Override protected void onPause() { clearPreview(); super.onPause(); }
+    @Override protected void onPause() {
+        if (demo != null) {
+            if (demo.inHandoff()) demo.resumed(false);
+            else clearPreview();
+        }
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        clearPreview();
+        super.onDestroy();
+    }
 }
