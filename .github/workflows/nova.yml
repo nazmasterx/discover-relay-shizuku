@@ -1,7 +1,7 @@
-name: Nova Panel standalone
+name: Nova Panel 0.6
 on:
   push:
-    branches: [nova-standalone]
+    branches: [nova-swipe]
     paths:
       - 'nova/**'
       - 'relay/gradle/**'
@@ -30,34 +30,87 @@ jobs:
         run: |
           bash relay/gradlew --no-daemon -p nova assembleDebug assembleDebugAndroidTest
           mkdir out
-          cp nova/build/outputs/apk/debug/*.apk out/NovaPanel-0.3.0-test.apk
+          cp nova/build/outputs/apk/debug/*.apk out/NovaPanel-0.6.apk
           cd out
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose NovaPanel-0.3.0-test.apk
-          "$tools/aapt" dump badging NovaPanel-0.3.0-test.apk > badging.txt
+          "$tools/apksigner" verify --verbose NovaPanel-0.6.apk
+          "$tools/aapt" dump badging NovaPanel-0.6.apk > badging.txt
           grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
           cat badging.txt
           grep '^uses-permission:' badging.txt | sort > requested.txt
           printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.SYSTEM_ALERT_WINDOW'" | diff -u - requested.txt
-          "$tools/aapt" dump xmltree NovaPanel-0.3.0-test.apk AndroidManifest.xml > manifest.txt
+          "$tools/aapt" dump xmltree NovaPanel-0.6.apk AndroidManifest.xml > manifest.txt
           grep -F 'com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService' manifest.txt
           if grep -Ei 'shizuku|dev.discoverrelay|ACCESSIBILITY_SERVICE' manifest.txt; then exit 1; fi
-          unzip -Z1 NovaPanel-0.3.0-test.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay).txt$' > notices.txt
+          unzip -Z1 NovaPanel-0.6.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay).txt$' > notices.txt
           test "$(wc -l < notices.txt)" -eq 2
-          sha256sum NovaPanel-0.3.0-test.apk | tee SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          sha256sum NovaPanel-0.6.apk | tee SHA256SUMS
+          mkdir ../instrumentation
+          cp ../nova/build/outputs/apk/androidTest/debug/*.apk ../instrumentation/tests.apk
+      - name: Store the test pair for the emulators
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: NovaPanel-0.3.0-test
+          name: instrumented-ci-only
+          path: |
+            out/NovaPanel-0.6.apk
+            out/SHA256SUMS
+            instrumentation/tests.apk
+          if-no-files-found: error
+          retention-days: 1
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 37]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instrumented-ci-only
+      - name: Exercise the slide and the real Google app handoff
+        env:
+          NOVA_TEST_API: ${{ matrix.api }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          mkdir -p nova/build/outputs/apk/{debug,androidTest/debug}
+          cp out/NovaPanel-0.6.apk nova/build/outputs/apk/debug/
+          cp instrumentation/tests.apk nova/build/outputs/apk/androidTest/debug/
+          bash nova/smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: swipe-ui-${{ matrix.api }}
+          path: test-results/
+          retention-days: 7
+          if-no-files-found: warn
+  package:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: instrumented-ci-only
+      - name: Confirm original signed APK
+        run: cd out && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: out/NovaPanel-0.6.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 60
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: NovaPanel-0.6
           path: out/
           if-no-files-found: error
-          retention-days: 14
-      - name: Test overlay lifecycle on Android 15
-        id: android15
-        env:
-          NOVA_TEST_API: '35'
-        run: bash nova/smoke.sh
-      - name: Test overlay and app handoff on Android 17
-        if: ${{ !cancelled() && steps.android15.outcome != 'skipped' }}
-        env:
-          NOVA_TEST_API: '37' 
-        run: bash nova/smoke.sh
+          retention-days: 60
