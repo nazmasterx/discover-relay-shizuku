@@ -1,0 +1,58 @@
+name: Nova Check preview test
+on:
+  push:
+    branches: [nova-diagnostics]
+    paths:
+      - '.github/workflows/nova-preview.yml'
+      - 'scripts/nova-preview.py'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Build run ID for a Nova Check artifact
+        required: true
+        default: '51695307607'
+      sha256:
+        description: Expected APK SHA-256
+        required: true
+        default: 'eb6450688f36ee67cecfc5078c28a24c29e1a5676cbde89fe4277c62f5151699'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 37]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run || '51695307607' }}
+          name: NovaCheck-0.5
+          path: out
+      - name: Test the published installer on a fresh, signed-out Play emulator
+        env:
+          NOVA_TEST_API: ${{ matrix.api }}
+          EXPECTED: ${{ inputs.sha256 || 'eb6450688f36ee67cecfc5078c28a24c29e1a5676cbde89fe4277c62f5151699' }}
+        run: |
+          set -eu
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  out/NovaCheck-0.5.apk" | sha256sum -c -
+          # Extend the same UI test before its private emulator is torn down.
+          test "$(tail -1 diagnostics/test.sh)" = PY
+          {
+            head -n -1 diagnostics/test.sh
+            cat scripts/nova-preview.py
+            echo PY
+          } > "$RUNNER_TEMP/preview.sh"
+          bash "$RUNNER_TEMP/preview.sh"
