@@ -23,7 +23,7 @@ public final class StatusActivity extends Activity implements CheckRun.Sink {
     private CheckRun current;
     private Finding[] findings;
     private String versions;
-    private boolean interrupted;
+    private boolean interrupted, dark;
     private int ink, quiet, teal, warm, card, border, background, tint, buttonInk;
     private static final int WRAP = LayoutParams.WRAP_CONTENT, WIDE = LayoutParams.MATCH_PARENT;
 
@@ -74,7 +74,7 @@ public final class StatusActivity extends Activity implements CheckRun.Sink {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         ink = dark ? 0xffeffbff : 0xff0d2937;
         quiet = dark ? 0xffb3cbd3 : 0xff475e6a;
@@ -322,7 +322,7 @@ public final class StatusActivity extends Activity implements CheckRun.Sink {
                 c.save();
                 c.rotate(-16 + 13 * i, 38, 40);
                 paint.setColor(i == 0 ? (dark ? 0xff344e68 : 0xff98b6cb)
-                        : i == 1 ? (dark ? 0xff399b8d : 0xff63c5a8) : accent);
+                        : i == 1 ? (dark ? 0xff399b8d : 0xff63c5a8) : teal);
                 float y = 27 - i * 7;
                 c.drawRoundRect(13, y, 63, y + 36, 8, 8, paint);
                 if (i == 2) {
