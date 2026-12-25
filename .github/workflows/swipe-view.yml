@@ -1,0 +1,96 @@
+name: Verify the visible swipe in the published companion
+on:
+  push:
+    branches: [nova-swipe]
+    paths: ['.github/workflows/swipe-view.yml']
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Nova Panel 0.6 build ID
+        default: '51701842165'
+        required: true
+      checksum:
+        description: Expected SHA-256 for the signed APK
+        default: 'c837f21eed50f64b54faf8c584dce650703f8d04cfd6c6831766113015d831a4'
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  swipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || '51701842165' }}
+          name: NovaPanel-0.6
+          path: out
+      - name: Hold the practice gesture on a clean Play emulator
+        env:
+          NOVA_TEST_API: 37
+          EXPECTED: ${{ inputs.checksum || 'c837f21eed50f64b54faf8c584dce650703f8d04cfd6c6831766113015d831a4' }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ ]]
+          echo "$EXPECTED  out/NovaPanel-0.6.apk" | sha256sum -c -
+          mkdir -p nova/build/outputs/apk/debug
+          cp out/NovaPanel-0.6.apk nova/build/outputs/apk/debug/
+          # Reuse provisioning, package installation and setup in the disposable
+          # checkout. Install only the production code, with no instrumentation.
+          awk '/timeout 120 .*am instrument/ {exit} /install -t .*androidTest/ {next} {print}' nova/smoke.sh > "$RUNNER_TEMP/visual"
+          grep -q 'shell appops get' "$RUNNER_TEMP/visual"
+          cp "$RUNNER_TEMP/visual" nova/smoke.sh
+          cat >> nova/smoke.sh <<'CHECK'
+          timeout 15 "${device[@]}" shell am start -W -n "$pkg/dev.novaclient.StatusActivity"
+          python3 -B - "$pkg" <<'PY'
+          import re,sys,subprocess,time
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          pkg=sys.argv[1]
+          device=['adb','-s','emulator-5580']
+          def call(*args):
+              return subprocess.check_output([*device,*args],timeout=15)
+          def check():
+              data=call('shell','dumpsys','activity','activities').decode()
+              assert any(pkg+'/dev.novaclient.StatusActivity' in l and 'ResumedActivity' in l for l in data.splitlines())
+          check()
+          call('shell','uiautomator','dump','/sdcard/gesture.xml')
+          tree=ET.fromstring(call('exec-out','cat','/sdcard/gesture.xml'))
+          button=next(n for n in tree.iter('node') if n.get('package')==pkg and n.get('text','').startswith('Swipe here') and n.get('clickable')=='true')
+          l,t,r,b=map(int,re.findall(r'\d+',button.get('bounds')))
+          y=(t+b)//2
+          assert r-l>220 and b-t>45
+          # A short release stays on the settings page. The second drag
+          # continues past halfway, with captures only while still dragging.
+          for index,(portion,delay) in enumerate([(.30,2.45),(.66,3.2)]):
+              check()
+              proc=subprocess.Popen([*device,'shell','input','touchscreen','swipe',str(l+40),str(y),str(l+40+int(portion*(r-l))),str(y),'4500'])
+              time.sleep(delay)
+              check()
+              png=call('exec-out','screencap','-p')
+              assert proc.poll() is None and png.startswith(b'\x89PNG')
+              check()
+              Path('test-results/drag-%d.png'%index).write_bytes(png)
+              assert proc.wait(timeout=8)==0
+              time.sleep(1)
+              if not index: check()
+          print('Both mid-gesture screenshots captured on the original signed companion.')
+          PY
+          CHECK
+          bash nova/smoke.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: timed-swipe-37
+          path: test-results/drag-*.png
+          retention-days: 7
+          if-no-files-found: warn
