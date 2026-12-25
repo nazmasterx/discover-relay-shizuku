@@ -1,9 +1,10 @@
-name: Nova client APK
+name: Nova Native
 on:
   push:
-    branches: [nova-compat]
+    branches: [nova-native]
     paths:
       - 'nova/**'
+      - 'relay/gradle/**'
       - '.github/workflows/nova.yml'
 permissions:
   contents: read
@@ -19,26 +20,71 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Exercise the asynchronous window lifecycle
+      - name: Exercise asynchronous window lifecycle
         run: |
           mkdir -p "$RUNNER_TEMP/session"
           javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/SessionTest.java
           java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.SessionTest
-      - name: Compile client and check manifest
+      - name: Build both variants and require zero permissions
         run: |
           bash relay/gradlew --no-daemon -p nova assembleDebug
           mkdir out
-          cp nova/build/outputs/apk/debug/*.apk out/NovaRelayClient-test.apk
+          cp nova/build/outputs/apk/companion/debug/*.apk out/NovaNative-0.4.apk
+          cp nova/build/outputs/apk/check/debug/*.apk out/NovaNativeCheck-0.4.apk
           cd out
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose NovaRelayClient-test.apk
-          "$tools/aapt" dump badging NovaRelayClient-test.apk > badging.txt
-          grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
-          if grep -q '^uses-permission' badging.txt; then cat badging.txt; exit 1; fi
-          sha256sum NovaRelayClient-test.apk | tee SHA256SUMS
+          for apk in *.apk; do
+            "$tools/apksigner" verify --verbose "$apk"
+            "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/$apk.txt"
+            expected=com.teslacoilsw.launcherclientproxy
+            if [[ $apk == *Check* ]]; then expected=dev.novaclient.check; fi
+            grep -F "package: name='$expected'" "$RUNNER_TEMP/$apk.txt"
+            if grep '^uses-permission' "$RUNNER_TEMP/$apk.txt"; then exit 1; fi
+            "$tools/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.txt"
+            if grep -Ei 'shizuku|dev.discoverrelay|uses-permission|ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/manifest.txt"; then exit 1; fi
+            unzip -Z1 "$apk" | grep -E '^assets/(Apache-2.0|LICENSE-overlay|NOTICE).txt$' > "$RUNNER_TEMP/notices.txt"
+            test "$(wc -l < "$RUNNER_TEMP/notices.txt")" -eq 3
+          done
+          sha256sum *.apk | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: NovaRelayClient-test
+          name: NovaNative-0.4
           path: out/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+  diagnose:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35, 37]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: NovaNative-0.4
+          path: out
+      - name: Run ordinary native connection checks on Play emulator
+        env:
+          NOVA_TEST_API: ${{ matrix.api }}
+        run: |
+          (cd out && sha256sum -c SHA256SUMS)
+          mkdir -p nova/build/outputs/apk/{companion,check}/debug
+          cp out/NovaNative-0.4.apk nova/build/outputs/apk/companion/debug/
+          cp out/NovaNativeCheck-0.4.apk nova/build/outputs/apk/check/debug/
+          bash nova/test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: native-report-${{ matrix.api }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 7
