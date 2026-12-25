@@ -1,7 +1,7 @@
-name: Nova Panel 0.6
+name: Nova Panel 0.6.1
 on:
   push:
-    branches: [nova-swipe]
+    branches: [nova-swipe-061]
     paths:
       - 'nova/**'
       - 'relay/gradle/**'
@@ -23,28 +23,29 @@ jobs:
       - name: Exercise the asynchronous window lifecycle
         run: |
           mkdir -p "$RUNNER_TEMP/session"
-          javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/{SessionTest,MotionTest}.java nova/src/main/java/dev/novaclient/Motion.java
+          javac -d "$RUNNER_TEMP/session" nova/src/main/java/dev/novaclient/OverlaySession.java nova/src/test/java/dev/novaclient/{SessionTest,MotionTest,RevealTest}.java nova/src/main/java/dev/novaclient/{Motion,Reveal}.java
           java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.SessionTest
           java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.MotionTest
+          java -ea -cp "$RUNNER_TEMP/session" dev.novaclient.RevealTest
       - name: Compile client and check manifest
         run: |
           bash relay/gradlew --no-daemon -p nova assembleDebug assembleDebugAndroidTest
           mkdir out
-          cp nova/build/outputs/apk/debug/*.apk out/NovaPanel-0.6.apk
+          cp nova/build/outputs/apk/debug/*.apk out/NovaPanel-0.6.1.apk
           cd out
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          "$tools/apksigner" verify --verbose NovaPanel-0.6.apk
-          "$tools/aapt" dump badging NovaPanel-0.6.apk > badging.txt
-          grep -F "package: name='com.teslacoilsw.launcherclientproxy'" badging.txt
+          "$tools/apksigner" verify --verbose NovaPanel-0.6.1.apk
+          "$tools/aapt" dump badging NovaPanel-0.6.1.apk > badging.txt
+          grep -F "package: name='com.teslacoilsw.launcherclientproxy' versionCode='7' versionName='0.6.1-test'" badging.txt
           cat badging.txt
           grep '^uses-permission:' badging.txt | sort > requested.txt
           printf "%s\n" "uses-permission: name='android.permission.INTERNET'" "uses-permission: name='android.permission.SYSTEM_ALERT_WINDOW'" | diff -u - requested.txt
-          "$tools/aapt" dump xmltree NovaPanel-0.6.apk AndroidManifest.xml > manifest.txt
+          "$tools/aapt" dump xmltree NovaPanel-0.6.1.apk AndroidManifest.xml > manifest.txt
           grep -F 'com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService' manifest.txt
           if grep -Ei 'shizuku|dev.discoverrelay|ACCESSIBILITY_SERVICE' manifest.txt; then exit 1; fi
-          unzip -Z1 NovaPanel-0.6.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay).txt$' > notices.txt
+          unzip -Z1 NovaPanel-0.6.1.apk | grep -E '^assets/(Apache-2.0|LICENSE-overlay).txt$' > notices.txt
           test "$(wc -l < notices.txt)" -eq 2
-          sha256sum NovaPanel-0.6.apk | tee SHA256SUMS
+          sha256sum NovaPanel-0.6.1.apk | tee SHA256SUMS
           mkdir ../instrumentation
           cp ../nova/build/outputs/apk/androidTest/debug/*.apk ../instrumentation/tests.apk
       - name: Store the test pair for the emulators
@@ -52,7 +53,7 @@ jobs:
         with:
           name: instrumented-ci-only
           path: |
-            out/NovaPanel-0.6.apk
+            out/NovaPanel-0.6.1.apk
             out/SHA256SUMS
             instrumentation/tests.apk
           if-no-files-found: error
@@ -82,7 +83,7 @@ jobs:
         run: |
           (cd out && sha256sum -c SHA256SUMS)
           mkdir -p nova/build/outputs/apk/{debug,androidTest/debug}
-          cp out/NovaPanel-0.6.apk nova/build/outputs/apk/debug/
+          cp out/NovaPanel-0.6.1.apk nova/build/outputs/apk/debug/
           cp instrumentation/tests.apk nova/build/outputs/apk/androidTest/debug/
           bash nova/smoke.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -104,13 +105,13 @@ jobs:
         run: cd out && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          path: out/NovaPanel-0.6.apk
+          path: out/NovaPanel-0.6.1.apk
           archive: false
           if-no-files-found: error
           retention-days: 60
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: NovaPanel-0.6
+          name: NovaPanel-0.6.1
           path: out/
           if-no-files-found: error
           retention-days: 60
