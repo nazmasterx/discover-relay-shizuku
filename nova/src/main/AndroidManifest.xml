@@ -2,10 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <queries>
         <package android:name="com.teslacoilsw.launcher" />
-        <package android:name="dev.discoverrelay" />
+        <package android:name="com.google.android.googlequicksearchbox" />
     </queries>
     <application android:allowBackup="false" android:usesCleartextTraffic="false"
-        android:label="Nova Relay Client (test)" android:theme="@android:style/Theme.Material.NoActionBar">
+        android:icon="@drawable/nova_mark" android:label="${clientLabel}" android:hardwareAccelerated="true" android:theme="@android:style/Theme.Material.NoActionBar">
         <activity android:name="dev.novaclient.StatusActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -13,7 +13,7 @@
             </intent-filter>
         </activity>
         <service android:name="com.teslacoilsw.launcherclientproxy.GoogleOverlayProxyService"
-            android:exported="true">
+            android:enabled="${isCompanion}" android:exported="${isCompanion}">
             <intent-filter>
                 <action android:name="com.android.launcher3.WINDOW_OVERLAY" />
                 <action android:name="com.teslacoilsw.launcher.ACTION_OVERLAY" />
