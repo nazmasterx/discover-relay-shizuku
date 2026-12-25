@@ -160,10 +160,12 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         select(current);
         setContentView(scroll);
         // The decor must exist before requesting the window insets controller.
-        WindowInsetsController controller = getWindow().getInsetsController();
-        int icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (controller != null) controller.setSystemBarsAppearance(night ? 0 : icons,icons);
+        scroll.post(() -> {
+            WindowInsetsController controller = scroll.getWindowInsetsController();
+            int icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                      | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            if (controller != null) controller.setSystemBarsAppearance(night ? 0 : icons,icons);
+        });
     }
 
     private void settings() {
@@ -246,7 +248,10 @@ public final class StatusActivity extends Activity implements Panel.Listener {
             return true;
         }
     }
+    float practiceProgress() { return dragProgress; }
+    private float dragProgress;
     @Override public void progress(float progress) {
+        dragProgress = progress;
         if (progress==0f && demo!=null) {
             Panel last=demo;
             stats.post(() -> { if (demo==last && !last.isVisible()) clearPreview(); });

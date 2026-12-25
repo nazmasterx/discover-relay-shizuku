@@ -36,7 +36,10 @@ final class Panel implements Choreographer.FrameCallback {
     private final Choreographer clock = Choreographer.getInstance();
     private final Motion motion = new Motion();
     private final int baseFlags = FLAG_LAYOUT_IN_SCREEN | FLAG_HARDWARE_ACCELERATED;
-    private final int inactive = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCHABLE;
+    // Like a temporary drawer, the visible preview dismisses on any fresh
+    // press and does not let taps pass through to another app. Nova keeps
+    // the pointer that started its drag. The hidden root has visibility GONE.
+    private final int inactive = FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL;
     private final Runnable idle = this::discardWeb;
     private final Runnable abort = this::checkIdle;
     private final Runnable releaseWindow = this::hide;
@@ -291,9 +294,10 @@ final class Panel implements Choreographer.FrameCallback {
         handedOff = true;
         if (!Provider.google(context)) { hide(); return; }
         blockAutoOpenUntil = SystemClock.uptimeMillis() + 500;
-        // The non-focusable, non-touchable window leaves with Nova's onPause.
-        // If Nova delivers no pause, remove it after at most two frame periods.
-        handler.postDelayed(releaseWindow, Math.max(16,Math.min(40, 2*budget/1000000)));
+        // Drop the drawer at the next frame or immediately on launcher pause.
+        // A bounded fallback also covers a display that stops producing frames.
+        root.postOnAnimation(releaseWindow);
+        handler.postDelayed(releaseWindow,40);
     }
 
     private void post() {
@@ -364,6 +368,7 @@ final class Panel implements Choreographer.FrameCallback {
     }
 
     void hide() {
+        root.removeCallbacks(releaseWindow);
         handler.removeCallbacks(releaseWindow);
         launching = pendingBoundary = handedOff = false;
         scrim.setAlpha(0);
@@ -417,6 +422,13 @@ final class Panel implements Choreographer.FrameCallback {
             super(c);
             threshold = ViewConfiguration.get(c).getScaledTouchSlop();
             setFocusableInTouchMode(true);
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            if (mode == Provider.APP || !interactive) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) hide();
+                return true;
+            }
+            return super.dispatchTouchEvent(event);
         }
         @Override public boolean dispatchKeyEvent(KeyEvent key) {
             if (key.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(key);
