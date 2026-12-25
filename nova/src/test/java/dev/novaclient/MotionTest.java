@@ -57,7 +57,27 @@ public final class MotionTest {
             check(m.finish(370, true) == open, "cancel from any position");
         }
         check(Motion.duration(9f) == previous, "duration saturation");
-        System.out.println("Motion tests passed");
+        Motion live = new Motion();
+        live.begin(false,0);
+        live.move(.18f,30);
+        live.move(.63f,60);
+        check(live.finish(60,false), "fast release");
+        check(live.settleMillis(.37f,true)<live.settleMillis(.37f,false), "carry velocity");
+        check(live.settleMillis(0f,true)==0, "already there");
+        check(live.slope(-.37f,130,true)==0f,"return without extra overshoot");
+        for (int j=0; j<=120; j++) {
+            float start=j/40f, prior=0f;
+            for (int step=0;step<=500;step++) {
+                float fraction=step/500f;
+                float progress=Motion.advance(fraction,start);
+                check(Float.isFinite(progress) && progress>=0f && progress<=1.000001f,
+                      "settle never leaves display");
+                check(progress+.000001f>=prior, "no visible bounce");
+                prior=progress;
+            }
+            check(prior==1f, "settle ends at one");
+        }
+        System.out.println("Motion tests passed, including 60,621 release samples");
     }
 
     private static void check(boolean condition, String message) {
