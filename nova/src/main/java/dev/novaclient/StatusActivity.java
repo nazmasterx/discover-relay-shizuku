@@ -93,10 +93,6 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         active = night ? 0xff123634 : 0xffe2f5ee;
         buttonInk = night ? 0xff073429 : 0xffffffff;
         getWindow().setDecorFitsSystemWindows(false);
-        WindowInsetsController controller = getWindow().getInsetsController();
-        int icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        if (controller != null) controller.setSystemBarsAppearance(night ? 0 : icons,icons);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(bg);
         scroll.setOnApplyWindowInsetsListener((v,insets) -> {
@@ -163,6 +159,11 @@ public final class StatusActivity extends Activity implements Panel.Listener {
         expanded = current != Provider.APP;
         select(current);
         setContentView(scroll);
+        // The decor must exist before requesting the window insets controller.
+        WindowInsetsController controller = getWindow().getInsetsController();
+        int icons = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                  | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        if (controller != null) controller.setSystemBarsAppearance(night ? 0 : icons,icons);
     }
 
     private void settings() {
