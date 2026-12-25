@@ -66,6 +66,10 @@ change(screen, '                if (Binder.getCallingUid() != googleUid || !Floa
 
 # Keep the exact UI tests, adding a positive assertion for the cross-app path.
 test = Path("nova/test.sh")
+# The system splash window can have the correct package and an empty FrameLayout.
+# Wait for the first real UI hierarchy before locating a control.
+change(test, 'if tree.find("node") is not None and tree.find("node").get("package") == package:',
+       'if tree.find("node") is not None and tree.find("node").get("package") == package and any(n.get("text") for n in tree.iter("node")):')
 change(test,'        time.sleep(5)', '''        for phase, wait in [("partial", 1.35), ("reversed", 3.2), ("full", 3.2)]:
             time.sleep(wait)
             focused(package)
@@ -75,8 +79,11 @@ change(test,'        time.sleep(5)', '''        for phase, wait in [("partial", 
         progress = [float(line.split()[-1]) for line in events.splitlines() if line.startswith("Google progress ")]
         print("Google callback range", min(progress, default=None), max(progress, default=None))
         print(adb("logcat", "-d", "-v", "raw", "-s", "NovaNative:V"))
-        if "Panel moved" not in events or max(progress, default=0) < 0.9:
-            raise RuntimeError("Cannot demonstrate a completed native opening")''')
+        peak = next((i for i, value in enumerate(progress) if 0.46 <= value <= 0.51), None)
+        reset = next((i for i, value in enumerate(progress) if peak is not None and i > peak and value <= .02), None)
+        if reset is None or "Panel moved" not in events or max(progress[reset:], default=0) < .98:
+            raise RuntimeError("Missing a partial swipe, reversal or completed native opening")
+        print("Verified Google progress through companion", progress[peak], progress[reset], max(progress[reset:]))''')
 change(test,'    if flavor == "check" and logs[-1] == "RESULT: Native panel attached":',
 '''    if flavor == "check" and logs[-1] != "RESULT: Native panel attached":
         raise RuntimeError("No native panel available through the companion")
