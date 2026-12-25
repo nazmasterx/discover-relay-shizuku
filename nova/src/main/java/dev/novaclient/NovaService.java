@@ -1,46 +1,31 @@
 package dev.novaclient;
 
 import android.app.Service;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.ServiceConnection;
-import android.net.Uri;
-import android.os.Binder;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.IBinder;
-import android.os.Looper;
-import android.os.Parcel;
-import android.os.RemoteException;
+import android.os.*;
 import android.view.WindowManager.LayoutParams;
-
 import com.google.android.libraries.launcherclient.ILauncherOverlay;
 import com.google.android.libraries.launcherclient.ILauncherOverlayCallback;
-import amirz.aidlbridge.IBridge;
-import amirz.aidlbridge.IBridgeCallback;
 
-/**
- * Nova expects its overlay immediately. AIDL Bridge returns it asynchronously.
- * Only typed window and scrolling calls cross that boundary. All session state
- * lives on the main looper. Service binding alone never activates the provider.
- */
+/** The Google provider owns rendering and calls back to Nova directly. */
 public class NovaService extends Service {
-    private final Handler main = new Handler(Looper.getMainLooper());
     private final OverlaySession<ILauncherOverlay> session =
-        new OverlaySession<>(error -> retry("Overlay stopped responding"));
+            new OverlaySession<>(error -> failed("Overlay stopped responding"));
     private Endpoint endpoint;
-    private Bridge bridge;
-    private int bindings, attempts;
-    private boolean requested;
-    private int generation;
-    private final Runnable retryTask = this::connect;
-    private final Runnable waiting = () -> {
-        if (requested && !session.isConnected())
-            Provider.report("Still waiting for overlay · check Discover Relay status");
-    };
-    private final Runnable stable = () -> {
-        if (session.isConnected()) attempts = 0;
-    };
+    private NativeLink link;
+    private ILauncherOverlayCallback callback;
+    private IBinder.DeathRecipient death;
+    private int bindings;
+    private volatile boolean unavailable;
+    // Android pools Messages. Keep each finger position ordered with start/end
+    // on the same looper, without an extra frame clock or a second animation.
+    private final Handler main = new Handler(Looper.getMainLooper(), msg -> {
+        if (endpoint == msg.obj && callback != null) {
+            float progress = Float.intBitsToFloat(msg.arg1);
+            session.gesture(o -> o.onScroll(progress));
+        }
+        return true;
+    });
 
     @Override public IBinder onBind(Intent intent) {
         int uid = Provider.uid(this, Provider.NOVA);
@@ -51,139 +36,84 @@ public class NovaService extends Service {
     }
 
     @Override public boolean onUnbind(Intent intent) {
-        if (--bindings <= 0) stopClient();
+        if (--bindings <= 0) reset();
         return false;
     }
 
     @Override public void onDestroy() {
-        stopClient();
+        reset();
+        main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
-    private void stopClient() {
-        boolean active = requested;
+    private void reset() {
         endpoint = null;
         bindings = 0;
-        requested = false;
-        attempts = 0;
-        session.detach(o -> o.windowDetached(false));
+        detach(false);
         session.clear();
-        disconnect();
-        if (active) Provider.report("Nova unbound");
+        if (link != null) link.close();
+        link = null;
+        Provider.novaActive = false;
+        unavailable = false;
     }
 
-    private void disconnect() {
-        generation++;
-        main.removeCallbacks(retryTask);
-        main.removeCallbacks(waiting);
-        main.removeCallbacks(stable);
-        session.disconnected();
-        Bridge old = bridge;
-        bridge = null;
-        if (old != null) {
-            try { unbindService(old); } catch (IllegalArgumentException ignored) { }
+    private void failed(String reason) {
+        unavailable = true;
+        session.clear();
+        if (link != null) link.close();
+        link = null;
+        Provider.novaActive = false;
+        notifyUnavailable(callback);
+        releaseCallback();
+        Provider.report(reason);
+    }
+
+    private void notifyUnavailable(ILauncherOverlayCallback cb) {
+        if (cb == null) return;
+        try { cb.overlayStatusChanged(0); }
+        catch (RemoteException | RuntimeException ignored) { }
+    }
+
+    private void releaseCallback() {
+        if (callback != null && death != null) {
+            try { callback.asBinder().unlinkToDeath(death, 0); }
+            catch (java.util.NoSuchElementException ignored) { }
         }
+        callback = null;
+        death = null;
     }
 
-    private void retry(String reason) {
-        disconnect();
-        if (!requested) return;
-        if (++attempts <= 3) {
-            Provider.report(reason + " · retry " + attempts);
-            main.postDelayed(retryTask, 500L << attempts);
-        } else {
-            Provider.report(reason + ". Check Relay and restart Nova.");
+    private void detach(boolean changing) {
+        releaseCallback();
+        session.detach(o -> o.windowDetached(changing));
+        if (!unavailable) Provider.report("Nova window detached");
+    }
+
+    private void attach(ILauncherOverlayCallback cb, OverlaySession.Call<ILauncherOverlay> call) {
+        if (unavailable) { notifyUnavailable(cb); return; }
+        if (callback != null && callback.asBinder() != cb.asBinder()) detach(false);
+        if (unavailable) { notifyUnavailable(cb); return; }
+        if (callback == null) {
+            callback = cb;
+            death = () -> main.post(() -> { if (callback == cb) detach(false); });
+            try { cb.asBinder().linkToDeath(death, 0); }
+            catch (RemoteException e) { releaseCallback(); return; }
         }
-    }
-
-    private void connect() {
-        if (!requested || bridge != null) return;
-        int ticket = ++generation;
-        Provider.report("Nova connected · checking Relay");
-        Provider.IO.execute(() -> {
-            int uid = Provider.verify(getApplicationContext());
-            main.post(() -> {
-                if (ticket != generation || !requested) return;
-                if (uid < 0 || uid != Provider.uid(this, Provider.RELAY)) {
-                    Provider.report("Check the installed Discover Relay APK, then restart Nova.");
-                    return;
-                }
-                bridge = new Bridge(uid);
-                Uri client = new Uri.Builder().scheme("app")
-                    .encodedAuthority(getPackageName() + ":" + android.os.Process.myUid())
-                    .appendQueryParameter("v", "7").appendQueryParameter("cv", "9").build();
-                Intent request = new Intent("com.android.launcher3.WINDOW_OVERLAY")
-                    .setComponent(Provider.BRIDGE).setData(client);
-                try {
-                    if (!bindService(request, bridge, BIND_AUTO_CREATE)) {
-                        retry("Relay unavailable");
-                    } else {
-                        Provider.report("Waiting for Relay");
-                    }
-                } catch (SecurityException e) {
-                    disconnect();
-                    Provider.report("Android refused the bind");
-                }
-            });
+        session.attach(o -> {
+            call.deliver(o);
+            Provider.report("Nova window sent to Google");
         });
-    }
-
-    private final class Bridge implements ServiceConnection {
-        private final int providerUid;
-        private IBridgeCallback current;
-        Bridge(int uid) { providerUid = uid; }
-
-        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (bridge != this || !Provider.BRIDGE.equals(name)) return;
-            if (providerUid != Provider.uid(NovaService.this, Provider.RELAY)) {
-                retry("Provider changed");
-                return;
+        if (link != null || unavailable) return;
+        Provider.report("Nova connected · requesting panel");
+        link = new NativeLink(this, new NativeLink.Listener() {
+            @Override public void connected(ILauncherOverlay overlay) {
+                Provider.report("Native service connected");
+                session.connected(overlay);
             }
-            current = new IBridgeCallback.Stub() {
-                @Override public void onServiceConnected(ComponentName source, IBinder handle) {
-                    if (Binder.getCallingUid() != providerUid || handle == null) return;
-                    main.post(() -> {
-                        if (bridge != Bridge.this || current != this) return;
-                        main.removeCallbacks(waiting);
-                        main.removeCallbacks(stable);
-                        Provider.report("Overlay connected");
-                        session.connected(ILauncherOverlay.Stub.asInterface(handle));
-                        if (session.isConnected()) main.postDelayed(stable, 15000);
-                    });
-                }
-                @Override public void onServiceDisconnected(ComponentName source) {
-                    if (Binder.getCallingUid() != providerUid) return;
-                    main.post(() -> {
-                        if (bridge != Bridge.this || current != this) return;
-                        session.disconnected();
-                        Provider.report("Waiting for Relay to reconnect");
-                    });
-                }
-            };
-            try {
-                IBridge.Stub.asInterface(binder).bindService(current, BIND_AUTO_CREATE);
-                Provider.report("Relay bound · waiting for overlay");
-                main.removeCallbacks(waiting);
-                main.postDelayed(waiting, 12000);
-            } catch (RemoteException | SecurityException e) {
-                retry("Relay request failed");
-            }
-        }
-
-        @Override public void onServiceDisconnected(ComponentName name) {
-            if (bridge != this) return;
-            current = null;
-            session.disconnected();
-            Provider.report("Waiting for Android to restart Relay");
-        }
-
-        @Override public void onBindingDied(ComponentName name) {
-            if (bridge == this) retry("Relay binding died");
-        }
-
-        @Override public void onNullBinding(ComponentName name) {
-            if (bridge == this) retry("Empty Relay binding");
-        }
+            @Override public void ended(String reason) { failed(reason); }
+        });
+        Provider.novaActive = true;
+        link.start();
     }
 
     private final class Endpoint extends ILauncherOverlay.Stub {
@@ -202,10 +132,6 @@ public class NovaService extends Service {
         private void submit(Runnable event) {
             main.post(() -> {
                 if (endpoint != this) return;
-                if (!requested) {
-                    requested = true;
-                    connect();
-                }
                 event.run();
             });
         }
@@ -213,21 +139,19 @@ public class NovaService extends Service {
         @Override public void windowAttached(LayoutParams lp, ILauncherOverlayCallback cb, int flags) {
             if (lp == null || cb == null) return;
             submit(() -> {
-                Provider.attached();
-                session.attach(o -> o.windowAttached(lp, cb, flags));
+                attach(cb, o -> o.windowAttached(lp, cb, flags));
             });
         }
 
         @Override public void windowAttached2(Bundle bundle, ILauncherOverlayCallback cb) {
             if (bundle == null || cb == null) return;
             submit(() -> {
-                Provider.attached();
-                session.attach(o -> o.windowAttached2(bundle, cb));
+                attach(cb, o -> o.windowAttached2(bundle, cb));
             });
         }
 
         @Override public void windowDetached(boolean changing) {
-            submit(() -> session.detach(o -> o.windowDetached(changing)));
+            submit(() -> detach(changing));
         }
 
         @Override public void onPause() { submit(() -> session.activity(ILauncherOverlay::onPause)); }
@@ -237,12 +161,13 @@ public class NovaService extends Service {
         }
         @Override public void startScroll() {
             submit(() -> {
-                Provider.swiped();
+                if (session.isConnected()) Provider.swipes++;
                 session.gesture(ILauncherOverlay::startScroll);
             });
         }
         @Override public void onScroll(float p) {
-            if (Float.isFinite(p)) submit(() -> session.gesture(o -> o.onScroll(p)));
+            if (Float.isFinite(p))
+                main.obtainMessage(1, Float.floatToRawIntBits(p), 0, this).sendToTarget();
         }
         @Override public void endScroll() { submit(() -> session.gesture(ILauncherOverlay::endScroll)); }
         @Override public void closeOverlay(int flags) {
@@ -254,7 +179,7 @@ public class NovaService extends Service {
 
         // Nova can check availability before attaching. Do not block its binder
         // thread on a remote call, and do not offer search or microphone control.
-        @Override public boolean hasOverlayContent() { return true; }
+        @Override public boolean hasOverlayContent() { return !unavailable; }
         @Override public void requestVoiceDetection(boolean start) {}
         @Override public String getVoiceSearchLanguage() { return ""; }
         @Override public boolean isVoiceDetectionRunning() { return false; }
