@@ -1,36 +1,38 @@
-# Nova client for Discover Relay
+# Nova Native 0.4
 
-Experimental Android companion for Nova Launcher. This is an independent compatibility project. It is not endorsed by Nova, Google or Shizuku.
+Experimental launcher client for Google's own Discover overlay. Neither build starts a Google activity, displays web content, simulates stories or uses a privileged service. No permissions requested. If Google declines to provide the panel, the app stops. A current retail phone may well decline it, even when Discover works in the Google app.
 
-The client connects Nova's direct launcher overlay interface to the two-stage AIDL Bridge interface of a separately installed Discover Relay. It does not need internet, display-over-apps or Shizuku permission. The provider remains a separate trust decision. It runs with the access you have granted it. Review the provider before authorising it.
+The original Relay code lives separately under [relay](../relay). Only its Gradle wrapper is used. The two launcher overlay AIDL files are from [Nova Rediscovery Companion](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient), under the [MIT licence](LICENSE-overlay.txt). Protocol reference [Lawnchair LauncherClient](https://github.com/LawnchairLauncher/lawnchair/blob/1ca9f981d8a37955118801e244d944262ae44274/lawnchair/src/com/google/android/libraries/launcherclient/LauncherClient.java). Independent project with no Google or Nova endorsement.
 
-The stock Relay project stays in [relay](../relay). Build the client separately. The package identity required by Nova occupies the same installation slot as other Nova companions. Android cannot update a differently signed app in place. Keep a copy of your current companion installer before testing. Leave the launcher and its data intact.
+## Start here
 
-## What this build tests
+Install **Nova Native Check** alone. It can coexist with an existing companion. Open it, tap **Run check** and leave it in the foreground for up to 15 seconds. It uses its own Android package, UID and window. If Google reports an attached panel, tap **Preview Discover**. Only seeing live, scrollable stories confirms the preview. The checker reads no story contents and stores no account data. It can be uninstalled after testing.
 
-This is a debug companion. Its Android package is `com.teslacoilsw.launcherclientproxy` because Nova binds an explicit component. A fresh CI run uses a new debug signing key. Android will generally require uninstalling a previous test companion first. This has no bearing on Nova Launcher or Prime.
+| Result | Meaning |
+| --- | --- |
+| Google declined the connection | The Google service returned an empty binding. Keep your current setup. |
+| Native service unavailable or connection denied | Android could not bind the Google service. Keep your current setup. |
+| No panel response | The service connected but did not confirm attachment in time. |
+| Native panel attached | Google indicated the test window is attached. Verify by previewing stories. |
 
-The client accepts overlay transactions from the installed Nova UID only. It connects explicitly to the separately installed provider and checks the SHA-256 of the installed base APK against the [upstream 0.1.0 release](https://github.com/Galgofrit/discover-relay-shizuku/releases/tag/v0.1.0). A rebuilt, split or newer Relay will be rejected. A matching digest identifies the published APK, it does not prove safety. Relay itself exports its bridge independently of this client. This client cannot restrict other callers of that separate service.
+The two apps have distinct identities. Even a successful preview does not guarantee Nova will receive a panel. The widget list is for information only.
 
-The in-memory session keeps only the latest window and activity state while connecting. It never replays a swipe. Voice and search requests are deliberately unsupported. The two overlay AIDL files come from [Nova Rediscovery Companion](https://github.com/FrontLines/nova-rediscovery-companion/tree/3c342674060db7048b00f4c678bc81c6a7a45673/app/src/main/aidl/com/google/android/libraries/launcherclient), see [MIT licence](LICENSE-overlay.txt). The provider-side interface comes from this fork's original relay tree.
+## Optional Nova test after a successful preview
 
-## Building
+**Nova Native** is the companion, and works independently of the checker. It occupies Nova's required companion package slot. Each CI run has a fresh debug signing key. Keep the old installer before removing the old companion if Android requires it. Never uninstall Nova Launcher or Prime, or clear their data. To revert, remove only Nova Native, reinstall the prior companion and restart Nova.
 
-From the repository root with JDK 17 and Android SDK 36 installed:
+1. Select Google on the Feed page in Nova Settings and restart Nova. Swipe right from the leftmost page. If using infinite scroll, test with Edge swipe.
+2. Check that live cards track the finger, reverse a partial swipe, scroll through stories, open one and go back. Repeat after locking and rotating. The companion's own test checks the service connection only. Nova's existing session takes precedence.
+3. If the feed stays blank, check the Google version, diagnostic and Nova session status. A sent window or swipe count does not establish that stories rendered. No personal feed screenshot or account logs needed.
+
+Nova's UID is checked before accepting overlay calls. The client uses its own UID for Google's exported service. Nova's window and callback are passed through unchanged. Only the latest window and activity state are replayed after connection. Gestures are never replayed. A rejected connection stays closed until Nova unbinds. No search or microphone actions.
+
+## Build and test
+
+Run from the repository root with JDK 17 and Android SDK 36.
 
 ```sh
 bash relay/gradlew -p nova assembleDebug
 ```
 
-The client is in `nova/build/outputs/apk/debug/`. The [workflow](../.github/workflows/nova.yml) also runs standalone JVM tests, checks signing and permissions and outputs a checksum. It does not run Nova or a physical phone.
-
-## Galaxy verification
-
-1. Confirm that Nova is the default home app. Save the current companion installer. Only remove the old **companion** if you choose to replace it. Keep Nova Launcher, its settings and Prime.
-2. With a trusted, already configured provider, install the client. Open **Nova Relay Client (test)** and confirm both apps are recognised. This APK should never ask for Shizuku access or a Google login.
-3. In Nova Settings select Google on the Feed page and restart Nova. Infinite scroll requires Edge swipe. Swipe right from the leftmost page. Confirm actual stories load and a partial swipe reverses cleanly.
-4. Complete ten swipes, open a story and return, rotate, lock and unlock, then check reconnection after the provider restarts. Record the first failing step, app versions and the client status and counts. No account screenshots or broad logs are needed.
-5. **Waiting for Nova** means no accepted overlay request in this process. **Relay bound** means the external bridge was contacted but has not delivered an overlay. **Overlay connected** means a handle arrived, not that Google rendered the feed. Window and swipe counters show requests received from Nova only.
-6. To revert, uninstall Nova Relay Client (test), reinstall your prior companion from its trusted source and restart Nova. If you no longer use Relay, revoke its Shizuku authorisation.
-
-The original companion integration, Android lifecycle and third-party feed are not guaranteed by this prototype.
+The [workflow](../.github/workflows/nova.yml) tests window lifecycle, verifies APK signatures and zero permissions, and exercises both apps on fresh Android 15 and 17 Google Play emulators. It initiates a preview only if Google reports an attached test window. These checks can pass when access is declined. See the diagnostic output and emulator screenshots for actual results. They do not run Nova, use a signed-in account or measure frame times on a physical phone.

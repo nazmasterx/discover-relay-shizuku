@@ -2,25 +2,39 @@ plugins {
     id 'com.android.application' version '8.13.2'
 }
 
+def notices = tasks.register('prepareNotices', Sync) {
+    from('../LICENSE') { rename { 'Apache-2.0.txt' } }
+    from('LICENSE-overlay.txt')
+    from('NOTICE.txt')
+    into layout.buildDirectory.dir('generated/notices/assets')
+}
 android {
     namespace 'dev.novaclient'
     compileSdk 36
     defaultConfig {
-        // Nova looks up this specific component. Only one companion may be installed.
-        applicationId 'com.teslacoilsw.launcherclientproxy'
         minSdk 30
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0-test'
+        versionCode 4
+        versionName '0.4.0-test'
     }
-    buildFeatures { aidl true }
-    sourceSets {
-        main {
-            aidl.srcDirs = ['src/main/aidl', '../relay/app/src/main/aidl']
+    flavorDimensions 'client'
+    productFlavors {
+        companion {
+            dimension 'client'
+            applicationId 'com.teslacoilsw.launcherclientproxy'
+            manifestPlaceholders = [clientLabel: 'Nova Native', isCompanion: 'true']
+        }
+        create('check') {
+            dimension 'client'
+            applicationId 'dev.novaclient.check'
+            manifestPlaceholders = [clientLabel: 'Nova Native Check', isCompanion: 'false']
         }
     }
+    buildFeatures { aidl true }
+    sourceSets.main.assets.srcDir(notices)
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+tasks.named('preBuild').configure { dependsOn(notices) }

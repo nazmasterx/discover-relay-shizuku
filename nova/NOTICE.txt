@@ -1,0 +1,4 @@
+Nova Native 0.4.0-test
+The two launcher overlay AIDL interfaces are from Nova Rediscovery Companion
+contributors, MIT licence (LICENSE-overlay.txt). The upstream relay is not
+included in this APK. There is no affiliation with Google or Nova Launcher.
