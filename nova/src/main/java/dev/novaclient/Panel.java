@@ -33,6 +33,9 @@ final class Panel implements Choreographer.FrameCallback {
     private final Root root;
     private final LinearLayout sheet;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    // Keep normal event ordering for the gesture and its cancellation. Once
+    // Google has launched, a pending traversal must not hold up our cleanup.
+    private final Handler revealHandler = Handler.createAsync(Looper.getMainLooper());
     private final Choreographer clock = Choreographer.getInstance();
     private final Motion motion = new Motion();
     private final int baseFlags = FLAG_LAYOUT_IN_SCREEN | FLAG_HARDWARE_ACCELERATED;
@@ -348,10 +351,10 @@ final class Panel implements Choreographer.FrameCallback {
         // now so that fading the sheet cannot introduce an extra dark frame.
         scrim.setAlpha(0);
         if (revealTiming.fadeMs == 0) {
-            handler.postDelayed(releaseWindow,revealTiming.holdMs);
+            revealHandler.postDelayed(releaseWindow,revealTiming.holdMs);
         } else {
-            handler.postDelayed(beginFade,revealTiming.holdMs);
-            handler.postDelayed(releaseWindow,revealTiming.deadlineMs);
+            revealHandler.postDelayed(beginFade,revealTiming.holdMs);
+            revealHandler.postDelayed(releaseWindow,revealTiming.deadlineMs);
         }
     }
 
@@ -431,8 +434,8 @@ final class Panel implements Choreographer.FrameCallback {
 
     void hide() {
         cancelCommit();
-        handler.removeCallbacks(beginFade);
-        handler.removeCallbacks(releaseWindow);
+        revealHandler.removeCallbacks(beginFade);
+        revealHandler.removeCallbacks(releaseWindow);
         launching = handedOff = false;
         scrim.setAlpha(0);
         handler.removeCallbacks(abort);
